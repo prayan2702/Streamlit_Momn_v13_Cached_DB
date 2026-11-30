@@ -1,0 +1,75 @@
+{
+  "build_date": "2026-11-30",
+  "build_time_utc": "13:59:36",
+  "build_duration_min": 76.8,
+  "symbols_total": 2433,
+  "symbols_fetched": 2432,
+  "symbols_fresh": 2432,
+  "symbols_unchanged": 0,
+  "symbols_stale_retained": 0,
+  "symbols_in_cache": 2432,
+  "build_mode": "incremental",
+  "incremental_ok": 2386,
+  "full_ok": 46,
+  "adjusted_refetch": 5,
+  "time_skipped": 0,
+  "partial_build": false,
+  "symbols_failed": 0,
+  "not_in_master": 1,
+  "failed_symbols": [
+    "SPECTSTM.NS"
+  ],
+  "data_start_full": "2000-01-01",
+  "data_start_recent": "2023-07-30",
+  "data_end": "2026-11-30",
+  "last_date_in_cache": "2026-11-30",
+  "today_data_present": true,
+  "recent_months": 40,
+  "source": "Angel One SmartAPI V2 (ONE_DAY candles)",
+  "symbol_source": "NSE EQUITY_L.csv (direct)",
+  "extra_symbols": [
+    "GOLDBEES.NS",
+    "SILVERBEES.NS"
+  ],
+  "chunks_per_symbol": 5,
+  "max_days_per_chunk": 2000,
+  "date_ranges": [
+    [
+      "2000-01-01",
+      "2005-06-22"
+    ],
+    [
+      "2005-06-23",
+      "2010-12-13"
+    ],
+    [
+      "2010-12-14",
+      "2016-06-04"
+    ],
+    [
+      "2016-06-05",
+      "2021-11-25"
+    ],
+    [
+      "2021-11-26",
+      "2026-12-01"
+    ]
+  ],
+  "last_chunk_todate": "2026-12-01 15:30",
+  "total_api_calls": 2532,
+  "rate_limit_403": 3,
+  "rate_limit": "docs getCandleData 2/s 40/min 2000/hr; enforced gap 0.55s, 38/min, 1900/hr",
+  "close_shape": [
+    827,
+    2432
+  ],
+  "high_shape": [
+    827,
+    2432
+  ],
+  "volume_shape": [
+    827,
+    2432
+  ],
+  "ath_count": 2432
+}
