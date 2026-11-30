@@ -21,6 +21,11 @@ on:
     - cron: "47 10 * * 1-5"   # Mon-Fri 10:47 UTC = 4:17 PM IST (odd time to avoid delay)
                               
   workflow_dispatch:
+    inputs:
+      force_full:
+        description: "Force FULL rebuild (all symbols, 2000-01-01 se). Sirf split/data-issue ke baad."
+        type: boolean
+        default: false
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -28,7 +33,7 @@ env:
 jobs:
   build-cache:
     runs-on: ubuntu-latest
-    timeout-minutes: 300       # 5 hours — 2134 syms × ~5.6s
+    timeout-minutes: 355       # GitHub limit 360; script khud 310 min pe graceful stop + save karti hai
 
     steps:
       - name: Checkout repository
@@ -61,11 +66,14 @@ jobs:
         run: python -c "from SmartApi import SmartConnect; import pyotp; print('✅ SmartApi + pyotp OK')"
 
       - name: Build Angel One cache
+        timeout-minutes: 340
         env:
           ANGELONE_CLIENT_ID:   ${{ secrets.ANGELONE_CLIENT_ID }}
           ANGELONE_API_KEY:     ${{ secrets.ANGELONE_API_KEY }}
           ANGELONE_PASSWORD:    ${{ secrets.ANGELONE_PASSWORD }}
           ANGELONE_TOTP_SECRET: ${{ secrets.ANGELONE_TOTP_SECRET }}
+          MAX_RUNTIME_MIN:      "310"
+          FORCE_FULL_REBUILD:   ${{ inputs.force_full && '1' || '0' }}
         run: |
           echo "=== Starting Angel One Cache Build ==="
           echo "Date: $(date)"
@@ -118,6 +126,7 @@ jobs:
           EOF
 
       - name: Commit cache to repository
+        if: always()
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
