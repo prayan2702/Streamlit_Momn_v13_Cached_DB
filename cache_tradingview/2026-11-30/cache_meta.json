@@ -1,0 +1,23 @@
+{
+  "build_date": "2026-11-30",
+  "build_timestamp": "2026-11-30T14:07:57.326696",
+  "build_duration_min": 74.7,
+  "source": "TradingView (tvDatafeed WebSocket + request_more_data)",
+  "ath_start_date": "2000-01-01",
+  "bars_per_chunk": 5000,
+  "max_chunks_per_symbol": 5,
+  "recent_months": 40,
+  "symbols_total": 2433,
+  "symbols_fetched": 2433,
+  "symbols_failed": 0,
+  "failed_list": [],
+  "close_shape": [
+    827,
+    2433
+  ],
+  "ath_count": 2433,
+  "recent_date_range": [
+    "2023-07-31",
+    "2026-11-30"
+  ]
+}
