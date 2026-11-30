@@ -1,7 +1,7 @@
 """
 cache_builder_angelone.py
 =========================
-Angel One SmartAPI V2 se full history cache build karta hai.
+Angel One SmartAPI V2 se cache build karta hai (incremental + full fallback).
 GitHub Actions pe daily 12:47 UTC = 6:17 PM IST pe chalta hai.
 
 ── 5-DAY ROLLING CACHE ──────────────────────────────────────
@@ -20,17 +20,27 @@ GitHub Actions pe daily 12:47 UTC = 6:17 PM IST pe chalta hai.
 
 Key design:
   • SmartAPI getCandleData (ONE_DAY interval) = max 2000 days per call
-  • Full history from 2000-01-01 → ~5 API calls per symbol
-  • Rate limit: 3 req/sec → sleep 0.34s between calls
-  • ATH = concat(all chunks).high.max() → correct 2000-to-today ATH
-  • Recent 40M = slice from merged data
-  • Session refresh: har SESSION_REFRESH_EVERY symbols pe auto-refresh
-  • Consecutive failure guard: 10+ fail → session refresh
+  • INCREMENTAL MODE (default): previous cache (latest dated dir) load hota hai;
+    har symbol ke liye sirf last-candle-se ~10 din pehle se aaj tak ka ek call.
+    ATH = max(prev ATH, new highs). ~2,400 calls/run (~1.3 hr).
+  • FULL MODE (sirf in cases mein, per symbol): prev cache nahi / symbol prev
+    mein nahi / price-adjustment (split/bonus) detect hua / FORCE_FULL_REBUILD=1.
+    Chunks newest-first fetch hote hain; confirmed-empty chunk ke baad purane skip.
+  • RATE LIMIT (Angel One docs, getCandleData, per client code):
+        2 / sec  |  40 / min  |  2000 / hour
+    RateLimiter safe margin ke saath enforce karta hai: 0.55s gap, 38/min, 1900/hr.
+    403 "Access denied" aaye to escalating penalty sleep (65s → 15min max).
+  • Time budget: MAX_RUNTIME_MIN (default 310) ke baad graceful stop; jo symbols
+    nahi hue unka purana cached data retain hota hai aur cache SAVE hota hai
+    (cancel hone se kaam waste nahi hota). Agle din automatically resume.
+  • Pehle wala logic as-is: RATE_LIMIT_SLEEP, proactive session refresh,
+    consecutive-failure guard + batch retry, session-error refresh.
 
 GitHub Secrets required:
   ANGELONE_CLIENT_ID | ANGELONE_API_KEY | ANGELONE_PASSWORD | ANGELONE_TOTP_SECRET
 """
 
+import collections
 import json
 import os
 import sys
@@ -66,6 +76,22 @@ RATE_LIMIT_SLEEP       = 0.34
 SESSION_REFRESH_EVERY  = 200
 CONSECUTIVE_FAIL_LIMIT = 10
 
+# ── Angel One docs: getCandleData = 2/sec, 40/min, 2000/hr (per client code) ──
+DOC_LIMIT_PER_SEC   = 2
+DOC_LIMIT_PER_MIN   = 40
+DOC_LIMIT_PER_HOUR  = 2000
+SAFE_MIN_CALL_GAP   = 0.55     # >= 0.55s gap  => max 2 calls in any 1s window
+SAFE_PER_MIN        = 38       # docs: 40
+SAFE_PER_HOUR       = 1900     # docs: 2000
+RATE_PENALTY_BASE   = 65       # sec, pehla 403 (per-minute window clear)
+RATE_PENALTY_MAX    = 900      # sec, escalation cap
+
+# ── Incremental mode ──
+INC_OVERLAP_DAYS = 10          # last true candle se itne din peeche se fetch
+ADJ_TOLERANCE    = 0.005       # overlap close 0.5% se zyada alag => split/bonus adjustment
+FORCE_FULL       = os.environ.get("FORCE_FULL_REBUILD", "0").strip().lower() in ("1", "true", "yes")
+MAX_RUNTIME_MIN  = float(os.environ.get("MAX_RUNTIME_MIN", "310") or 310)
+
 SCRIPMASTER_URL = (
     "https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json"
 )
@@ -81,6 +107,70 @@ def _mask(s: str) -> str:
     if not s:
         return "***"
     return s[:4] + "*" * max(0, len(s) - 6) + s[-2:]
+
+
+# ══════════════════════════════════════════════════════════════
+# RATE LIMITER  (Angel One docs: getCandleData 2/s, 40/min, 2000/hr)
+# ══════════════════════════════════════════════════════════════
+class RateLimiter:
+    """Sliding-window limiter. Har getCandleData call se pehle wait() call hota hai."""
+
+    def __init__(self, min_gap: float, per_min: int, per_hour: int):
+        self.min_gap       = min_gap
+        self.per_min       = per_min
+        self.per_hour      = per_hour
+        self.calls         = collections.deque()   # monotonic timestamps (last 1 hr)
+        self.blocked_until = 0.0
+        self.strikes       = 0
+        self.total_calls   = 0
+        self.total_403     = 0
+
+    def wait(self):
+        while True:
+            now = time.monotonic()
+            while self.calls and now - self.calls[0] >= 3600:
+                self.calls.popleft()
+
+            need = 0.0
+            if self.blocked_until > now:
+                need = self.blocked_until - now
+            if self.calls:
+                need = max(need, self.min_gap - (now - self.calls[-1]))
+            if len(self.calls) >= self.per_min:
+                need = max(need, 60 - (now - self.calls[-self.per_min]) + 0.2)
+            if len(self.calls) >= self.per_hour:
+                need = max(need, 3600 - (now - self.calls[0]) + 0.5)
+
+            if need <= 0:
+                self.calls.append(now)
+                self.total_calls += 1
+                return
+
+            if need >= 30:
+                last_min = sum(1 for t in reversed(self.calls) if now - t < 60)
+                log(f"  ⏳ Rate limiter: {need:.0f}s wait "
+                    f"({last_min}/min, {len(self.calls)}/hr, docs cap {DOC_LIMIT_PER_MIN}/min · {DOC_LIMIT_PER_HOUR}/hr)")
+            time.sleep(need)
+
+    def ok(self):
+        self.strikes = 0
+
+    def penalize(self):
+        """403 / Access denied (rate exceeded) aaya — escalating backoff."""
+        self.strikes   += 1
+        self.total_403 += 1
+        secs = min(RATE_PENALTY_BASE * (2 ** (self.strikes - 1)), RATE_PENALTY_MAX)
+        self.blocked_until = max(self.blocked_until, time.monotonic() + secs)
+        log(f"  🚫 Rate limit (403) hit — backing off {secs}s (strike {self.strikes})")
+
+
+LIMITER = RateLimiter(SAFE_MIN_CALL_GAP, SAFE_PER_MIN, SAFE_PER_HOUR)
+
+_RATE_ERR_SPECIFIC = ("exceeding access rate", "access denied", "too many", "rate limit", "403", "throttl")
+
+def _looks_rate_limited(text: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in _RATE_ERR_SPECIFIC)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -243,7 +333,13 @@ def _fetch_one_chunk(
     to_date   : str,
     retries   : int = 3,
 ) -> pd.DataFrame | None:
-    """Ek 2000-day chunk ka daily candle data fetch karo."""
+    """
+    Ek (<=2000-day) chunk ka daily candle data fetch karo.
+    Returns:
+      DataFrame (non-empty) → data mila
+      DataFrame (empty)     → API ne success diya par is range mein candles hain hi nahi (confirmed empty)
+      None                  → failure / unknown (rate limit, error, no response)
+    """
     historic_param = {
         "exchange":    "NSE",
         "symboltoken": token,
@@ -258,6 +354,7 @@ def _fetch_one_chunk(
 
     for attempt in range(retries):
         try:
+            LIMITER.wait()                      # ← docs-based pacing (2/s, 40/min, 2000/hr)
             resp = smart_api.getCandleData(historic_param)
 
             if not resp or resp.get("status") is False:
@@ -266,13 +363,16 @@ def _fetch_one_chunk(
                 if any(kw in _err_lower for kw in _SESSION_KEYWORDS):
                     raise ValueError(f"Session error: {err}")
                 if any(kw in _err_lower for kw in _RATE_LIMIT_KEYWORDS):
+                    LIMITER.penalize()
                     time.sleep(delay * (2 ** attempt))
                     continue
                 return None
 
+            LIMITER.ok()
             raw_data = resp.get("data", [])
             if not raw_data:
-                return None
+                # status True + empty list = is range mein candles nahi (confirmed empty)
+                return pd.DataFrame() if resp.get("status") is True else None
 
             columns = ['timestamp', 'open', 'high', 'low', 'close', 'volume']
             df = pd.DataFrame(raw_data, columns=columns)
@@ -282,12 +382,124 @@ def _fetch_one_chunk(
 
         except ValueError:
             raise
-        except Exception:
+        except Exception as e:
+            if _looks_rate_limited(str(e)):
+                LIMITER.penalize()
             if attempt == retries - 1:
                 return None
             time.sleep(delay * (2 ** attempt))
 
     return None
+
+
+# ══════════════════════════════════════════════════════════════
+# PREVIOUS CACHE LOADER (incremental mode ke liye)
+# ══════════════════════════════════════════════════════════════
+def _load_df(path: Path) -> pd.DataFrame:
+    df = pd.read_parquet(path)
+    df.index = pd.to_datetime(df.index)
+    df = df.sort_index()
+    return df.loc[:, ~df.columns.duplicated()]
+
+
+def load_prev_cache() -> dict | None:
+    """
+    Latest dated cache dir (cache_index.json["latest"]) load karo.
+    Returns None agar cache nahi / corrupt — tab full mode chalega.
+    """
+    idx_path = CACHE_DIR / "cache_index.json"
+    if not idx_path.exists():
+        log("  Previous cache: cache_index.json nahi mila → FULL mode")
+        return None
+    try:
+        idx    = json.loads(idx_path.read_text())
+        latest = idx.get("latest") or (sorted(idx.get("dates", [])) or [None])[-1]
+        if not latest:
+            log("  Previous cache: index empty → FULL mode")
+            return None
+        d = CACHE_DIR / latest
+
+        close = _load_df(d / "close.parquet")
+        high  = _load_df(d / "high.parquet")
+        vol   = _load_df(d / "volume.parquet")
+
+        ath_raw = pd.read_parquet(d / "ath.parquet")
+        if isinstance(ath_raw, pd.Series):
+            ath_raw = ath_raw.to_frame("ATH")
+        # symbols index mein hone chahiye; nahi hain to string column ko index banao
+        if not all(isinstance(x, str) for x in ath_raw.index[:5]):
+            str_cols = [c for c in ath_raw.columns if ath_raw[c].dtype == object]
+            if str_cols:
+                ath_raw = ath_raw.set_index(str_cols[0])
+        num_cols = [c for c in ath_raw.columns if pd.api.types.is_numeric_dtype(ath_raw[c])]
+        col = "ATH" if "ATH" in ath_raw.columns else (num_cols[0] if num_cols else None)
+        if col is None:
+            raise ValueError("ath.parquet mein numeric ATH column nahi mila")
+        ath = ath_raw[col].astype(float)
+        ath = ath[~ath.index.duplicated(keep="last")]
+
+        cols = [c for c in close.columns if c in high.columns and c in vol.columns]
+        if len(set(ath.index) & set(cols)) < 0.5 * max(len(cols), 1):
+            raise ValueError("ath.parquet symbols close.parquet se match nahi karte")
+
+        # true last candle per symbol (high.parquet ffill nahi hota → NaN = candle nahi)
+        last_true = {}
+        for c in cols:
+            lv = high[c].last_valid_index()
+            if lv is not None:
+                last_true[c] = pd.Timestamp(lv)
+
+        log(f"  Previous cache loaded: {latest} | {len(cols):,} symbols | "
+            f"last date {close.index.max().date()} → INCREMENTAL mode")
+        return {"dir": latest, "close": close, "high": high, "vol": vol,
+                "ath": ath, "last_true": last_true}
+    except Exception as e:
+        log(f"  Previous cache load failed ({e}) → FULL mode")
+        return None
+
+
+def _prev_true(prev: dict, sym: str):
+    """Prev cache ke sirf asli candle wale rows (ffilled tail hata ke)."""
+    mask = prev["high"][sym].notna()
+    return prev["close"][sym][mask], prev["high"][sym][mask], prev["vol"][sym][mask]
+
+
+def _overlay(old: pd.Series, new: pd.Series) -> pd.Series:
+    """old + new; overlapping dates pe new jeetta hai."""
+    s = pd.concat([old[~old.index.isin(new.index)], new]).sort_index()
+    return s[~s.index.duplicated(keep="last")]
+
+
+def _put_recent(close_map, high_map, vol_map, sym, c, h, v, start_recent):
+    c_r = c[c.index >= start_recent]
+    if c_r.empty:
+        return
+    idx = pd.to_datetime(c_r.index)
+    close_map[sym] = pd.Series(c_r.values, index=idx)
+    high_map[sym]  = pd.Series(h.reindex(c_r.index).values, index=idx)
+    vol_map[sym]   = pd.Series(v.reindex(c_r.index).values, index=idx)
+
+
+def _retain_prev(prev, symbols, ath_dict, close_map, high_map, vol_map, start_recent) -> int:
+    """
+    Jo symbols is run mein fresh update nahi hue (unchanged / failed / time-skipped)
+    unka purana cached data retain karo — taaki cache mein symbol gayab na ho.
+    """
+    if prev is None:
+        return 0
+    n = 0
+    for sym in symbols:
+        if sym in ath_dict or sym not in prev["ath"].index:
+            continue
+        a = prev["ath"][sym]
+        if pd.isna(a):
+            continue
+        ath_dict[sym] = float(a)
+        if sym in prev["last_true"]:
+            c, h, v = _prev_true(prev, sym)
+            _put_recent(close_map, high_map, vol_map, sym, c, h, v, start_recent)
+        n += 1
+    return n
 
 
 # ══════════════════════════════════════════════════════════════
@@ -300,10 +512,11 @@ def fetch_all_sequential(
     date_ranges    : list,
     end_date       : datetime,
     creds          : dict | None = None,
-) -> tuple[dict, dict, dict, dict, list]:
+    prev           : dict | None = None,
+    deadline       : float | None = None,
+) -> tuple[dict, dict, dict, dict, list, dict]:
 
     start_recent     = end_date - relativedelta(months=RECENT_MONTHS)
-    total            = len(symbols)
     not_found        = 0
     ath_dict         = {}
     close_map        = {}
@@ -312,8 +525,108 @@ def fetch_all_sequential(
     failed           = []
     consecutive_fail = 0
     t0               = time.monotonic()
+    stats            = {"inc_ok": 0, "full_ok": 0, "unchanged": 0,
+                        "adjusted_refetch": 0, "time_skipped": 0, "second_chance_ok": 0}
 
+    full_ranges = list(reversed(date_ranges))           # newest-first (early-stop ke liye)
+    to_str      = (date.today() + timedelta(days=1)).strftime("%Y-%m-%d")
+    min_from    = pd.Timestamp(date.today()) - pd.Timedelta(days=MAX_DAYS_PER_CALL - 100)
+
+    def _plan(sym):
+        """('inc', [(from,to)]) agar prev data se update ho sakta hai, warna ('full', ranges)."""
+        if prev is not None and not FORCE_FULL and sym in prev["ath"].index \
+                and not pd.isna(prev["ath"][sym]) and sym in prev["last_true"]:
+            from_ts = max(prev["last_true"][sym] - pd.Timedelta(days=INC_OVERLAP_DAYS), min_from)
+            return "inc", [(from_ts.strftime("%Y-%m-%d"), to_str)]
+        return "full", full_ranges
+
+    # incremental symbols pehle (sasta + cache fresh), full wale baad mein
+    symbols = sorted(symbols, key=lambda s: 0 if _plan(s)[0] == "inc" else 1)
+    total   = len(symbols)
+
+    def _fetch_chunks(api, token, ranges, early_stop):
+        chunks, saw_empty, saw_fail = [], False, False
+        for from_d, to_d in ranges:
+            try:
+                df = _fetch_one_chunk(api, token, from_d, to_d)
+            except ValueError:
+                raise
+            except Exception:
+                df = None
+            if df is None:
+                saw_fail = True
+            elif df.empty:
+                saw_empty = True
+                if early_stop and chunks:
+                    break          # confirmed empty after data → listing se pehle ka data nahi
+            else:
+                chunks.append(df)
+            time.sleep(RATE_LIMIT_SLEEP)
+        return chunks, (not chunks and saw_empty and not saw_fail)
+
+    def _store(sym, chunks, mode):
+        merged = pd.concat(chunks).sort_index()
+        merged = merged[~merged.index.duplicated(keep="last")]
+        new_c, new_h = merged["close"], merged["high"]
+        new_v        = merged["close"] * merged["volume"]
+
+        if mode == "full":
+            ath_dict[sym] = float(new_h.max())
+            c, h, v = new_c, new_h, new_v
+        else:
+            pc, ph, pv = _prev_true(prev, sym)
+            common = merged.index.intersection(pc.index)
+            if len(common):
+                rel = (new_c.loc[common] / pc.loc[common] - 1).abs()
+                if int((rel > ADJ_TOLERANCE).sum()) >= min(2, len(common)):
+                    return "adjusted"          # split/bonus → purana data stale
+            ath_dict[sym] = float(np.nanmax([prev["ath"][sym], new_h.max()]))
+            c, h, v = _overlay(pc, new_c), _overlay(ph, new_h), _overlay(pv, new_v)
+
+        _put_recent(close_map, high_map, vol_map, sym, c, h, v, start_recent)
+        return "ok"
+
+    def _process(sym, token, api):
+        """Returns 'ok' | 'unchanged' | 'fail'. ValueError = session error (caller handle)."""
+        mode, ranges = _plan(sym)
+        chunks, confirmed_empty = _fetch_chunks(api, token, ranges, early_stop=(mode == "full"))
+
+        if mode == "inc":
+            if chunks:
+                if _store(sym, chunks, "inc") == "adjusted":
+                    stats["adjusted_refetch"] += 1
+                    log(f"  🔁 {sym}: price adjustment detected → full re-fetch")
+                    chunks, _ = _fetch_chunks(api, token, full_ranges, early_stop=True)
+                    if chunks:
+                        _store(sym, chunks, "full")
+                        stats["full_ok"] += 1
+                        return "ok"
+                    return "fail"
+                stats["inc_ok"] += 1
+                return "ok"
+            if confirmed_empty:                 # halted / no new candles — prev data valid
+                stats["unchanged"] += 1
+                return "unchanged"
+            return "fail"
+
+        if chunks:
+            _store(sym, chunks, "full")
+            stats["full_ok"] += 1
+            return "ok"
+        return "fail"
+
+    time_up = False
     for i, sym in enumerate(symbols):
+
+        # ── Time budget (graceful stop → cache phir bhi save hoga) ──
+        if deadline is not None and time.monotonic() > deadline:
+            rest = symbols[i:]
+            stats["time_skipped"] = len(rest)
+            failed.extend(rest)
+            time_up = True
+            log(f"  ⏱️  Time budget reached at [{i}/{total}] — {len(rest)} symbols skip "
+                f"(purana cached data retain hoga, agle run mein resume)")
+            break
 
         # ── Proactive session refresh ─────────────────────────
         if i > 0 and i % SESSION_REFRESH_EVERY == 0 and creds:
@@ -328,49 +641,23 @@ def fetch_all_sequential(
             not_found += 1
             failed.append(sym)
         else:
-            chunks     = []
-            sess_error = False
-
-            for from_d, to_d in date_ranges:
-                try:
-                    df = _fetch_one_chunk(smart_api, token, from_d, to_d)
-                    if df is not None and not df.empty:
-                        chunks.append(df)
-                except ValueError:
-                    sess_error = True
-                    break
-                except Exception:
-                    pass
-                time.sleep(RATE_LIMIT_SLEEP)
-
-            if sess_error and creds:
-                log(f"  Session error at [{i+1}/{total}] — refreshing...")
-                try:
-                    smart_api        = _refresh_session(creds)
-                    consecutive_fail = 0
-                    chunks = []
-                    for from_d, to_d in date_ranges:
+            try:
+                res = _process(sym, token, smart_api)
+            except ValueError:
+                res = "fail"
+                if creds:
+                    log(f"  Session error at [{i+1}/{total}] — refreshing...")
+                    try:
+                        smart_api        = _refresh_session(creds)
+                        consecutive_fail = 0
                         try:
-                            df = _fetch_one_chunk(smart_api, token, from_d, to_d)
-                            if df is not None and not df.empty:
-                                chunks.append(df)
+                            res = _process(sym, token, smart_api)
                         except Exception:
-                            pass
-                        time.sleep(RATE_LIMIT_SLEEP)
-                except RuntimeError as e:
-                    log(f"  ❌ {e}")
+                            res = "fail"
+                    except RuntimeError as e:
+                        log(f"  ❌ {e}")
 
-            if chunks:
-                merged = pd.concat(chunks).sort_index()
-                merged = merged[~merged.index.duplicated(keep="last")]
-                ath_dict[sym] = float(merged["high"].max())
-
-                df_r = merged[merged.index >= start_recent]
-                if not df_r.empty:
-                    idx = pd.to_datetime(df_r.index)
-                    close_map[sym] = pd.Series(df_r["close"].values, index=idx)
-                    high_map[sym]  = pd.Series(df_r["high"].values,  index=idx)
-                    vol_map[sym]   = pd.Series((df_r["close"] * df_r["volume"]).values, index=idx)
+            if res in ("ok", "unchanged"):
                 consecutive_fail = 0
             else:
                 failed.append(sym)
@@ -394,28 +681,11 @@ def fetch_all_sequential(
                             if not r_token:
                                 failed.append(r_sym)
                                 continue
-                            r_chunks = []
-                            for from_d, to_d in date_ranges:
-                                try:
-                                    df = _fetch_one_chunk(smart_api, r_token, from_d, to_d)
-                                    if df is not None and not df.empty:
-                                        r_chunks.append(df)
-                                except Exception:
-                                    pass
-                                time.sleep(RATE_LIMIT_SLEEP)
-
-                            if r_chunks:
-                                merged = pd.concat(r_chunks).sort_index()
-                                merged = merged[~merged.index.duplicated(keep="last")]
-                                ath_dict[r_sym] = float(merged["high"].max())
-                                df_r = merged[merged.index >= start_recent]
-                                if not df_r.empty:
-                                    idx = pd.to_datetime(df_r.index)
-                                    close_map[r_sym] = pd.Series(df_r["close"].values, index=idx)
-                                    high_map[r_sym]  = pd.Series(df_r["high"].values,  index=idx)
-                                    vol_map[r_sym]   = pd.Series(
-                                        (df_r["close"] * df_r["volume"]).values, index=idx
-                                    )
+                            try:
+                                r_res = _process(r_sym, r_token, smart_api)
+                            except Exception:
+                                r_res = "fail"
+                            if r_res in ("ok", "unchanged"):
                                 retried_ok += 1
                             else:
                                 failed.append(r_sym)
@@ -432,19 +702,42 @@ def fetch_all_sequential(
             remaining = (total - i - 1) * (elapsed / max(i + 1, 1))
             log(
                 f"  [{i+1}/{total}] {int((i+1)/total*100)}% | "
-                f"✅ {len(ath_dict)} fetched | "
+                f"✅ {len(ath_dict) + stats['unchanged']} fetched | "
                 f"❌ {len(failed) - not_found} failed | "
                 f"🔍 {not_found} not in master | "
+                f"📡 {LIMITER.total_calls} calls | "
                 f"ETA: {remaining/60:.1f}min"
             )
 
+    # ── Second chance: failed symbols (time bacha ho to) ──────
+    if not time_up and creds:
+        cands = [s for s in failed if _get_token(s, instrument_map)]
+        if cands and (deadline is None or deadline - time.monotonic() > 600):
+            log(f"  🔁 Second-chance pass: {len(cands)} failed symbols...")
+            try:
+                smart_api = _refresh_session(creds)
+                for s in cands:
+                    if deadline is not None and time.monotonic() > deadline:
+                        break
+                    try:
+                        r_res = _process(s, _get_token(s, instrument_map), smart_api)
+                    except Exception:
+                        r_res = "fail"
+                    if r_res in ("ok", "unchanged"):
+                        failed.remove(s)
+                        stats["second_chance_ok"] += 1
+                log(f"  ✅ Second-chance recovered: {stats['second_chance_ok']}/{len(cands)}")
+            except RuntimeError as e:
+                log(f"  ❌ Second-chance skipped: {e}")
+
     log(
-        f"Fetch complete: {len(ath_dict)}/{total} | "
+        f"Fetch complete: {len(ath_dict) + stats['unchanged']}/{total} | "
         f"Not in master: {not_found} | "
         f"Failed: {len(failed) - not_found} | "
+        f"API calls: {LIMITER.total_calls} (403s: {LIMITER.total_403}) | "
         f"Time: {(time.monotonic()-t0)/60:.1f}min"
     )
-    return ath_dict, close_map, high_map, vol_map, failed
+    return ath_dict, close_map, high_map, vol_map, failed, stats
 
 
 def verify_data_freshness(close: pd.DataFrame, today: date) -> bool:
@@ -483,6 +776,15 @@ def build_cache():
     # 3. Instrument map
     instrument_map = load_instrument_map()
 
+    # 3b. Previous cache (incremental mode)
+    prev = None if FORCE_FULL else load_prev_cache()
+    if FORCE_FULL:
+        log("FORCE_FULL_REBUILD=1 → FULL mode (prev cache ignore)")
+    deadline = t_total + MAX_RUNTIME_MIN * 60
+    log(f"Time budget        : {MAX_RUNTIME_MIN:.0f} min (graceful stop + save)")
+    log(f"Rate limiter       : {SAFE_MIN_CALL_GAP}s gap · {SAFE_PER_MIN}/min · {SAFE_PER_HOUR}/hr "
+        f"(docs: {DOC_LIMIT_PER_SEC}/s · {DOC_LIMIT_PER_MIN}/min · {DOC_LIMIT_PER_HOUR}/hr)")
+
     # 4. Date ranges
     today      = date.today()
     today_str  = today.strftime("%Y-%m-%d")
@@ -496,12 +798,24 @@ def build_cache():
     log(f"Date chunks        : {len(date_ranges)} total")
     for r in date_ranges:
         log(f"  {r[0]} → {r[1]}")
-    log(f"Total API calls (est): {len(symbols)} × {len(date_ranges)} = ~{len(symbols)*len(date_ranges):,}")
+    n_inc  = sum(1 for s in symbols if prev is not None and s in prev["last_true"] and s in prev["ath"].index)
+    n_full = len(symbols) - n_inc
+    est    = n_inc + n_full * len(date_ranges)
+    log(f"Symbols            : {n_inc} incremental (1 call) + {n_full} full (≤{len(date_ranges)} calls)")
+    log(f"Total API calls (est): ~{est:,}  → ~{est/SAFE_PER_HOUR:.1f} hr at {SAFE_PER_HOUR}/hr")
 
     # 5. Fetch
-    ath_dict, close_map, high_map, vol_map, failed = fetch_all_sequential(
+    ath_dict, close_map, high_map, vol_map, failed, fstats = fetch_all_sequential(
         symbols, instrument_map, smart_api, date_ranges, end_date, creds=creds,
+        prev=prev, deadline=deadline,
     )
+    fresh_count = len(ath_dict)
+
+    # Fresh update na hue symbols (unchanged/failed/skipped) → purana cached data retain
+    start_recent_ = end_date - relativedelta(months=RECENT_MONTHS)
+    retained = _retain_prev(prev, symbols, ath_dict, close_map, high_map, vol_map, start_recent_)
+    stale    = max(retained - fstats["unchanged"], 0)
+    log(f"  Retained from previous cache: {retained} (unchanged: {fstats['unchanged']}, stale/failed: {stale})")
 
     # 6. Assemble DataFrames
     log("Assembling DataFrames...")
@@ -542,7 +856,17 @@ def build_cache():
         "build_time_utc"      : datetime.utcnow().strftime("%H:%M:%S"),
         "build_duration_min"  : round(total_min, 1),
         "symbols_total"       : len(symbols),
-        "symbols_fetched"     : len(ath_dict),
+        "symbols_fetched"     : fresh_count + fstats["unchanged"],
+        "symbols_fresh"       : fresh_count,
+        "symbols_unchanged"   : fstats["unchanged"],
+        "symbols_stale_retained": stale,
+        "symbols_in_cache"    : len(ath_dict),
+        "build_mode"          : "full" if (prev is None or FORCE_FULL) else "incremental",
+        "incremental_ok"      : fstats["inc_ok"],
+        "full_ok"             : fstats["full_ok"],
+        "adjusted_refetch"    : fstats["adjusted_refetch"],
+        "time_skipped"        : fstats["time_skipped"],
+        "partial_build"       : fstats["time_skipped"] > 0,
         "symbols_failed"      : len([f for f in failed if _get_token(f, instrument_map)]),
         "not_in_master"       : len([s for s in symbols if not _get_token(s, instrument_map)]),
         "failed_symbols"      : sorted(failed),
@@ -559,8 +883,10 @@ def build_cache():
         "max_days_per_chunk"  : MAX_DAYS_PER_CALL,
         "date_ranges"         : date_ranges,
         "last_chunk_todate"   : f"{last_chunk[1]} 15:30",
-        "total_api_calls"     : len(ath_dict) * len(date_ranges),
-        "rate_limit"          : "3 req/sec",
+        "total_api_calls"     : LIMITER.total_calls,
+        "rate_limit_403"      : LIMITER.total_403,
+        "rate_limit"          : f"docs getCandleData {DOC_LIMIT_PER_SEC}/s {DOC_LIMIT_PER_MIN}/min {DOC_LIMIT_PER_HOUR}/hr; "
+                                f"enforced gap {SAFE_MIN_CALL_GAP}s, {SAFE_PER_MIN}/min, {SAFE_PER_HOUR}/hr",
         "close_shape"         : list(close.shape),
         "high_shape"          : list(high.shape),
         "volume_shape"        : list(volume.shape),
@@ -575,7 +901,10 @@ def build_cache():
     log("=" * 58)
     log("✅ ANGEL ONE CACHE BUILD COMPLETE")
     log(f"   Symbols       : {meta['symbols_fetched']}/{meta['symbols_total']} fetched")
-    log(f"   API calls     : ~{meta['total_api_calls']:,}")
+    log(f"   Mode          : {meta['build_mode']} | fresh {fresh_count} | unchanged {fstats['unchanged']} | stale {stale}")
+    log(f"   API calls     : {meta['total_api_calls']:,} (403s: {meta['rate_limit_403']})")
+    if meta["partial_build"]:
+        log(f"   ⚠️  PARTIAL   : {meta['time_skipped']} symbols time budget ki wajah se skip hue")
     log(f"   Last date     : {last_date_in_cache}")
     log(f"   Today present : {'✅ YES' if today_present else '⚠️  NO (holiday/weekend?)'}")
     log(f"   Cached dates  : {available_dates}")
