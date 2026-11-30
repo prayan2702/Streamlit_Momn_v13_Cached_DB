@@ -155,13 +155,23 @@ class RateLimiter:
     def ok(self):
         self.strikes = 0
 
-    def penalize(self):
+    def penalize(self, reason: str = ""):
         """403 / Access denied (rate exceeded) aaya — escalating backoff."""
         self.strikes   += 1
         self.total_403 += 1
         secs = min(RATE_PENALTY_BASE * (2 ** (self.strikes - 1)), RATE_PENALTY_MAX)
         self.blocked_until = max(self.blocked_until, time.monotonic() + secs)
+        now = time.monotonic()
+        last_hr = sum(1 for t in self.calls if now - t < 3600)
         log(f"  🚫 Rate limit (403) hit — backing off {secs}s (strike {self.strikes})")
+        log(f"     RAW ERROR: {str(reason)[:300]!r}")
+        if last_hr < 200:
+            log(f"     ⚠️  Sirf {last_hr} calls/hr is script ne ki — ye error hamari volume se NAHI hai. "
+                f"Same client code se koi aur app/script quota use kar raha hai, "
+                f"ya error rate-limit ka hai hi nahi (raw error upar dekho).")
+        if self.strikes >= 3 and last_hr < 200:
+            raise SystemExit("ABORT: repeated 403 with near-zero own usage — raw error check karo, "
+                             "baad mein dobara chalao.")
 
 
 LIMITER = RateLimiter(SAFE_MIN_CALL_GAP, SAFE_PER_MIN, SAFE_PER_HOUR)
@@ -363,7 +373,7 @@ def _fetch_one_chunk(
                 if any(kw in _err_lower for kw in _SESSION_KEYWORDS):
                     raise ValueError(f"Session error: {err}")
                 if any(kw in _err_lower for kw in _RATE_LIMIT_KEYWORDS):
-                    LIMITER.penalize()
+                    LIMITER.penalize(f"status=False message={err!r} errorcode={resp.get('errorcode') if resp else None}")
                     time.sleep(delay * (2 ** attempt))
                     continue
                 return None
@@ -384,7 +394,7 @@ def _fetch_one_chunk(
             raise
         except Exception as e:
             if _looks_rate_limited(str(e)):
-                LIMITER.penalize()
+                LIMITER.penalize(f"{type(e).__name__}: {e}")
             if attempt == retries - 1:
                 return None
             time.sleep(delay * (2 ** attempt))
