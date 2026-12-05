@@ -45,7 +45,7 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install \
-            "git+https://github.com/rongardF/tvdatafeed.git" \
+            "tradingview-datafeed==2.1.0" \
             "pandas" \
             "numpy" \
             "pyarrow" \
