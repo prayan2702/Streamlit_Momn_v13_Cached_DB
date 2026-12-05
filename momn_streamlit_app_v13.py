@@ -49,7 +49,7 @@ _GH_REPO  = "Streamlit_Momn_v13_Cached_DB"
 _WF_YFINANCE = "daily_cache.yml"
 _WF_UPSTOX   = "daily_cache_upstox.yml"
 _WF_ANGEL    = "daily_cache_angelone.yml"
-_WF_FII      = "fetch_fii_data.yml"
+_WF_TV       = "daily_cache_tradingview.yml"
 
 
 def _get_secret(key: str, default: str = "") -> str:
@@ -111,6 +111,72 @@ def _trigger_workflow(workflow_file: str) -> tuple[bool, str]:
             return False, f"❌ Workflow `{workflow_file}` nahi mila. Repo/name check karo."
         elif r.status_code == 422:
             return False, "❌ Branch `main` nahi mili. Repo settings check karo."
+        else:
+            return False, f"❌ HTTP {r.status_code}: {r.text[:200]}"
+    except Exception as e:
+        return False, f"❌ Network error: {e}"
+
+
+# Schedule-skip flags: repo variable PAUSE_xxx = "YYYY-MM-DD" (IST date). Us din sirf cron run
+# skip hota hai, manual (workflow_dispatch) run hamesha chalta hai. Agle din date badal jati hai
+# → auto-resume. Check workflow yml ke `gate` job mein hota hai.
+def _today_ist() -> str:
+    _ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    return datetime.datetime.now(_ist).date().isoformat()
+
+
+_PAUSE_VAR = {
+    _WF_YFINANCE: "PAUSE_YFINANCE",
+    _WF_UPSTOX:   "PAUSE_UPSTOX",
+    _WF_ANGEL:    "PAUSE_ANGEL",
+    _WF_TV:       "PAUSE_TV",
+}
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _get_pause_flags() -> dict:
+    """
+    Repo variables padho. Returns {"ok": bool, "paused": {var_name: bool}, "error": str}
+    paused = True sirf tab jab variable ki date == aaj ki IST date.
+    Variable nahi hai / purani date → False (schedule normal chalega).
+    """
+    url = f"https://api.github.com/repos/{_GH_OWNER}/{_GH_REPO}/actions/variables"
+    try:
+        r = requests.get(url, headers=_gh_headers(), params={"per_page": 30}, timeout=15)
+        if r.status_code != 200:
+            return {"ok": False, "paused": {}, "error": f"HTTP {r.status_code}: {r.text[:150]}"}
+        vals = {v["name"]: str(v.get("value", "")).strip() for v in r.json().get("variables", [])}
+        _today = _today_ist()
+        return {"ok": True, "paused": {n: vals.get(n) == _today for n in _PAUSE_VAR.values()}, "error": ""}
+    except Exception as e:
+        return {"ok": False, "paused": {}, "error": f"Network error: {e}"}
+
+
+def _set_schedule_paused(workflow_file: str, pause: bool) -> tuple[bool, str]:
+    """
+    Pause = aaj (IST) ki date variable mein; Resume = variable "false".
+    Workflow enabled rehta hai → manual Trigger kaam karta rahega.
+    Returns: (success: bool, message: str)
+    """
+    var = _PAUSE_VAR[workflow_file]
+    val = _today_ist() if pause else "false"
+    base = f"https://api.github.com/repos/{_GH_OWNER}/{_GH_REPO}/actions/variables"
+    try:
+        r = requests.patch(f"{base}/{var}", headers=_gh_headers(),
+                           json={"name": var, "value": val}, timeout=15)
+        if r.status_code == 404:  # pehli baar — variable bana do
+            r = requests.post(base, headers=_gh_headers(),
+                              json={"name": var, "value": val}, timeout=15)
+        if r.status_code in (200, 201, 204):
+            if pause:
+                return True, (f"⏸ `{workflow_file}` ka AAJ ({val}) ka cron run skip hoga, manual Trigger chalega. "
+                              f"Kal se auto-resume.")
+            return True, f"▶️ `{workflow_file}` ka schedule RESUMED — aaj ka cron run bhi chalega."
+        elif r.status_code == 401:
+            return False, "❌ GitHub PAT invalid ya expired. Secrets check karo."
+        elif r.status_code == 403:
+            return False, ("❌ HTTP 403: PAT ko **Variables → Read and write** permission chahiye "
+                           "(fine-grained token). Classic token mein `repo` scope.")
         else:
             return False, f"❌ HTTP {r.status_code}: {r.text[:200]}"
     except Exception as e:
@@ -1665,7 +1731,7 @@ with st.sidebar:
     # ── GitHub Actions Trigger Panel ─────────────────────────────
     st.divider()
     st.markdown("### ⚡ GitHub Actions", unsafe_allow_html=True)
-    with st.expander("🔄 Cache rebuild trigger karo", expanded=False):
+    with st.expander("🔄 Trigger  |  ⏯ Schedule Pause / Resume", expanded=False):
         st.caption("PIN se protected — workflows manually trigger honge")
         _ga_pin = st.text_input(
             "🔑 PIN", type="password",
@@ -1677,7 +1743,7 @@ with st.sidebar:
             "📦 YFinance":   _WF_YFINANCE,
             "📡 Upstox":     _WF_UPSTOX,
             "🤖 Angel One":  _WF_ANGEL,
-            "📊 FII / DII":  _WF_FII,
+            "📈 TradingView": _WF_TV,
         }
         for _lbl, _wf in _wf_map.items():
             if st.button(
@@ -1706,6 +1772,42 @@ with st.sidebar:
                 st.error("❌ Wrong PIN")
         elif not _ga_pin:
             st.caption("PIN daalo → buttons active honge")
+
+        # ── ⏯ Auto-run (schedule) Pause / Resume ─────────────────
+        st.markdown("---")
+        st.markdown("**⏯ Auto-run Schedule Pause / Resume**")
+        st.caption(
+            "Pause = sirf AAJ (IST) ka cron auto-run skip hoga. Manual 🔄 Trigger chalta rahega. "
+            "Kal se schedule apne aap resume ho jayega."
+        )
+
+        _flash = st.session_state.pop("ga_pause_flash", None)
+        if _flash:
+            (st.success if _flash[0] else st.error)(_flash[1])
+
+        if _ga_pin_ok:
+            _pf = _get_pause_flags()
+            if not _pf["ok"]:
+                st.error(f"❌ Status load nahi hua — {_pf['error']}")
+            else:
+                for _lbl, _wf in _wf_map.items():
+                    _is_paused = _pf["paused"].get(_PAUSE_VAR[_wf], False)
+                    st.markdown(f"{_lbl} — " + ("🔴 Aaj ka schedule PAUSED (kal auto-resume)" if _is_paused else "🟢 Schedule ON"))
+                    _btn_txt = f"▶️ Resume abhi {_lbl}" if _is_paused else f"⏸ Aaj ke liye Pause {_lbl}"
+                    if st.button(_btn_txt, use_container_width=True, key=f"pauseresume_{_wf}"):
+                        if not _get_secret("GITHUB_PAT"):
+                            st.error("❌ GITHUB_PAT secret set nahi hai")
+                        else:
+                            with st.spinner("GitHub update ho raha hai..."):
+                                _ok, _msg = _set_schedule_paused(_wf, pause=not _is_paused)
+                            _get_pause_flags.clear()
+                            st.session_state["ga_pause_flash"] = (_ok, _msg)
+                            st.rerun()
+            if st.button("🔄 Status refresh", use_container_width=True, key="ga_status_refresh"):
+                _get_pause_flags.clear()
+                st.rerun()
+        else:
+            st.caption("PIN daalo → Pause / Resume active honge")
 
     if st.button("🚪 Logout", use_container_width=True):
         for k in list(st.session_state.keys()):
