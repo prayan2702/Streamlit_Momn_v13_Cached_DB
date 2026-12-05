@@ -1,7 +1,7 @@
 {
   "build_date": "2026-12-05",
-  "build_time_utc": "16:53:49",
-  "build_duration_min": 2.1,
+  "build_time_utc": "17:19:40",
+  "build_duration_min": 3.3,
   "symbols_total": 2431,
   "symbols_fetched": 2431,
   "symbols_failed": 0,
@@ -31,5 +31,5 @@
     821,
     2431
   ],
-  "ath_count": 2431
+  "ath_count": 2430
 }
