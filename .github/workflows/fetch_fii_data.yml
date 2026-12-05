@@ -22,31 +22,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  # ── Gate: Streamlit UI se aaj ki date (IST) PAUSE variable mein set ho to SIRF scheduled run skip.
-  #    Manual (workflow_dispatch) run hamesha chalta hai. Agle din date badal jati hai → auto-resume.
-  gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    outputs:
-      skip: ${{ steps.chk.outputs.skip }}
-    steps:
-      - id: chk
-        env:
-          EVENT: ${{ github.event_name }}
-          PAUSE_DATE: ${{ vars.PAUSE_FII }}
-        run: |
-          TODAY=$(TZ=Asia/Kolkata date +%F)
-          if [ "$EVENT" = "schedule" ] && [ "$PAUSE_DATE" = "$TODAY" ]; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Schedule paused for $TODAY (IST) - skipping this scheduled run"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
   fetch_fii:
     runs-on: ubuntu-latest
-    needs: gate
-    if: ${{ needs.gate.outputs.skip != 'true' }}
     permissions:
       contents: write
 
