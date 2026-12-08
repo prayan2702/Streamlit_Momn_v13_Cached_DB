@@ -1,7 +1,7 @@
 {
   "build_date": "2026-12-08",
-  "build_time_utc": "01:20:23",
-  "build_duration_min": 75.3,
+  "build_time_utc": "23:21:29",
+  "build_duration_min": 74.4,
   "symbols_total": 2438,
   "symbols_fetched": 2437,
   "symbols_fresh": 2437,
@@ -9,21 +9,21 @@
   "symbols_stale_retained": 0,
   "symbols_in_cache": 2437,
   "build_mode": "incremental",
-  "incremental_ok": 2423,
-  "full_ok": 14,
+  "incremental_ok": 2436,
+  "full_ok": 1,
   "adjusted_refetch": 0,
   "time_skipped": 0,
   "partial_build": false,
   "symbols_failed": 0,
   "not_in_master": 1,
   "failed_symbols": [
-    "BAJAJNIV.NS"
+    "SWARA.NS"
   ],
   "data_start_full": "2000-01-01",
   "data_start_recent": "2023-08-08",
   "data_end": "2026-12-08",
-  "last_date_in_cache": "2026-12-07",
-  "today_data_present": false,
+  "last_date_in_cache": "2026-12-08",
+  "today_data_present": true,
   "recent_months": 40,
   "source": "Angel One SmartAPI V2 (ONE_DAY candles)",
   "symbol_source": "NSE EQUITY_L.csv (direct)",
@@ -56,19 +56,19 @@
     ]
   ],
   "last_chunk_todate": "2026-12-09 15:30",
-  "total_api_calls": 2473,
+  "total_api_calls": 2441,
   "rate_limit_403": 0,
   "rate_limit": "docs getCandleData 2/s 40/min 2000/hr; enforced gap 0.55s, 38/min, 1900/hr",
   "close_shape": [
-    826,
+    827,
     2437
   ],
   "high_shape": [
-    826,
+    827,
     2437
   ],
   "volume_shape": [
-    826,
+    827,
     2437
   ],
   "ath_count": 2437
