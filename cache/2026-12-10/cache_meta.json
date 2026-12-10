@@ -1,0 +1,35 @@
+{
+  "build_date": "2026-12-10",
+  "build_time_utc": "00:59:50",
+  "build_duration_min": 2.6,
+  "symbols_total": 2431,
+  "symbols_fetched": 2431,
+  "symbols_failed": 0,
+  "failed_symbols": [],
+  "data_start_full": "2000-01-01",
+  "data_start_recent": "2023-08-10",
+  "data_end": "2026-12-10",
+  "last_date_in_cache": "2026-12-09",
+  "today_data_present": false,
+  "recent_months": 40,
+  "source": "YFinance",
+  "yfinance_end_exclusive": "2026-12-11",
+  "symbol_source": "NSE EQUITY_L.csv (direct)",
+  "extra_symbols": [
+    "GOLDBEES.NS",
+    "SILVERBEES.NS"
+  ],
+  "close_shape": [
+    821,
+    2431
+  ],
+  "high_shape": [
+    821,
+    2431
+  ],
+  "volume_shape": [
+    821,
+    2431
+  ],
+  "ath_count": 2428
+}
