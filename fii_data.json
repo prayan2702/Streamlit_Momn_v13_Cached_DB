@@ -1,6 +1,6 @@
 {
   "last_updated": "2026-12-12",
-  "last_updated_ts": "2026-12-12T06:40:54",
+  "last_updated_ts": "2026-12-12T07:20:15",
   "source": "nsdl_yearwise",
   "fii_net_30d": 156489.0,
   "fii_net_5d": 35565.68,
@@ -12,6 +12,6 @@
   "signal": "BULL",
   "score": 1.0,
   "stale": false,
-  "consecutive_bull_days": 18,
+  "consecutive_bull_days": 19,
   "fetch_failed": false
 }
