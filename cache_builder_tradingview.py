@@ -67,6 +67,8 @@ RATE_LIMIT_SLEEP    = 0.3         # seconds between symbols
 MAX_CHUNKS          = 5           # max request_more_data calls per symbol (safety)
 FAIL_FAST_AFTER     = 10          # itne symbols ke baad bhi OK == 0 ho to run turant fail (6 ghante barbaad nahi)
 DIAG_MAX_LINES      = 8           # shuru ke itne diagnostic lines Actions log mein dikhao
+SYMBOLS_PER_CONN    = 40          # ek WebSocket connection itne symbols ke liye reuse (pehle: har symbol = naya connection)
+JITTER_MAX          = 0.7         # symbols ke beech random extra gap (seconds) — bot jaisa pattern na bane
 
 
 # ══════════════════════════════════════════════════════════════
@@ -172,35 +174,92 @@ def _parse_df(raw_data: str, symbol: str) -> pd.DataFrame | None:
 
 
 # ══════════════════════════════════════════════════════════════
+# CONNECTION REUSE — ek WebSocket, kai symbols
+# ══════════════════════════════════════════════════════════════
+_WS_URL = "wss://data.tradingview.com/socket.io/websocket"
+_FRAME_RE = re.compile(r"~m~(\d+)~m~")
+
+
+def _split_frames(raw: str) -> list[str]:
+    """Ek recv() mein jude hue ~m~LEN~m~PAYLOAD frames ko alag karo."""
+    frames, pos = [], 0
+    while True:
+        m = _FRAME_RE.match(raw, pos)
+        if not m:
+            break
+        n = int(m.group(1))
+        start = m.end()
+        frames.append(raw[start:start + n])
+        pos = start + n
+    if not frames and raw:
+        frames = [raw]
+    return frames
+
+
+class _TVConnection:
+    """Ek authenticated WebSocket jo SYMBOLS_PER_CONN symbols tak reuse hota hai."""
+
+    def __init__(self):
+        self.ws = None
+        self.token = None
+        self.used = 0
+
+    def close(self):
+        if self.ws is not None:
+            try:
+                self.ws.close()
+            except Exception:
+                pass
+        self.ws = None
+        self.used = 0
+
+    def get(self, token: str):
+        if self.ws is not None and (self.token != token or self.used >= SYMBOLS_PER_CONN):
+            self.close()
+        if self.ws is None:
+            self.ws = create_connection(
+                _WS_URL,
+                headers=json.dumps({"Origin": "https://data.tradingview.com"}),
+                timeout=WS_TIMEOUT,
+            )
+            self.ws.send(_msg("set_auth_token", [token]))
+            self.token = token
+            self.used = 0
+        self.used += 1
+        return self.ws
+
+
+_conn = _TVConnection()
+
+
+# ══════════════════════════════════════════════════════════════
 # FULL HISTORY FETCH — request_more_data loop
 # ══════════════════════════════════════════════════════════════
 def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFrame | None:
     """
-    Single symbol ka full history fetch karo 2010 se.
+    Single symbol ka full history fetch karo 2000 se.
 
     Strategy:
       1. create_series(5000) → latest 5000 bars
-      2. series_completed pe check: oldest bar > 2010?
+      2. series_completed pe check: oldest bar > TARGET_FROM_DATE?
       3. Agar haan: request_more_data(5000) → aur purane bars
-      4. Repeat until 2010 reach ya max chunks ya no more data
+      4. Repeat until target date ya max chunks ya no more data
+
+    Connection reuse: ek WebSocket SYMBOLS_PER_CONN symbols ke liye chalta hai; har symbol ke liye
+    naye chart/quote session bante hain aur kaam ke baad delete hote hain. Sirf apne session ke
+    frames padhe jaate hain, heartbeat (~h~) ka jawab diya jata hai.
 
     Returns: pd.DataFrame(index=datetime, cols=[open,high,low,close,volume]) or None
     """
     for attempt in range(retries):
-        ws = None
         try:
-            ws = create_connection(
-                "wss://data.tradingview.com/socket.io/websocket",
-                headers=json.dumps({"Origin": "https://data.tradingview.com"}),
-                timeout=WS_TIMEOUT,
-            )
+            ws = _conn.get(token)
 
-            session      = "qs_" + _rand_str(12)
+            session       = "qs_" + _rand_str(12)
             chart_session = "cs_" + _rand_str(12)
-            tv_symbol    = f"NSE:{symbol}"
+            tv_symbol     = f"NSE:{symbol}"
 
-            # ── Setup messages ──
-            ws.send(_msg("set_auth_token",         [token]))
+            # ── Setup messages (set_auth_token connection ke saath ek baar ja chuka) ──
             ws.send(_msg("chart_create_session",   [chart_session, ""]))
             ws.send(_msg("quote_create_session",   [session]))
             ws.send(_msg("quote_set_fields", [
@@ -224,39 +283,70 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
             # ── Receive loop with request_more_data ──
             all_raw     = ""
             chunks_done = 0
+            done        = False
 
-            while True:
+            while not done:
                 try:
                     result = ws.recv()
                 except Exception as e:
                     logger.debug(f"recv error: {e}")
                     _diag(f"{symbol}: recv error {type(e).__name__}: {e} "
                           f"| chunks_done={chunks_done} | bytes_received={len(all_raw)}")
+                    _conn.close()          # state ab bharosemand nahi — naya connection lena hoga
                     break
 
-                all_raw += result + "\n"
+                for frame in _split_frames(result):
+                    # Heartbeat: jaisa aaya waisa hi wapas bhejo (warna server connection band karta hai)
+                    if frame.startswith("~h~"):
+                        ws.send(_prepend(frame))
+                        continue
 
-                if "series_completed" in result:
-                    chunks_done += 1
-
-                    # Parse what we have so far
-                    df_so_far = _parse_df(all_raw, symbol)
-
-                    # Check if we need more data
-                    if (
-                        df_so_far is not None
-                        and not df_so_far.empty
-                        and df_so_far.index[0] > TARGET_FROM_DATE
-                        and chunks_done < MAX_CHUNKS
-                    ):
-                        # Request older data
-                        ws.send(_msg("request_more_data",
-                                     [chart_session, "s1", BARS_PER_CALL]))
-                    else:
-                        # We have enough data or can't get more
+                    # Server error (ban etc.)
+                    if "protocol_error" in frame or "critical_error" in frame:
+                        _diag(f"{symbol}: TradingView error: {frame[:200]}")
+                        if "banned" in frame.lower():
+                            log("❌ TradingView ne ACCOUNT BAN kar diya hai (banned by user_id). "
+                                "Aur requests nahi bhej raha — run band.")
+                            _conn.close()
+                            sys.exit(2)
+                        _conn.close()
+                        done = True
                         break
 
-            ws.close()
+                    # Sirf apne chart session ke frames (pichle symbol ke bache hue frames ignore)
+                    if chart_session not in frame:
+                        continue
+
+                    # Symbol TradingView par nahi mila — timeout ka intezaar mat karo
+                    if "symbol_error" in frame:
+                        done = True
+                        break
+
+                    all_raw += frame + "\n"
+
+                    if "series_completed" in frame:
+                        chunks_done += 1
+                        df_so_far = _parse_df(all_raw, symbol)
+
+                        if (
+                            df_so_far is not None
+                            and not df_so_far.empty
+                            and df_so_far.index[0] > TARGET_FROM_DATE
+                            and chunks_done < MAX_CHUNKS
+                        ):
+                            ws.send(_msg("request_more_data",
+                                         [chart_session, "s1", BARS_PER_CALL]))
+                        else:
+                            done = True
+                            break
+
+            # Sessions saaf karo taaki connection agle symbol ke liye reuse ho sake
+            if _conn.ws is not None:
+                try:
+                    ws.send(_msg("chart_delete_session", [chart_session]))
+                    ws.send(_msg("quote_delete_session", [session]))
+                except Exception:
+                    _conn.close()
 
             df = _parse_df(all_raw, symbol)
             if df is None or df.empty:
@@ -267,12 +357,10 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
                     continue
                 return None
 
-            # Log chunk info for first few symbols (debugging)
             if chunks_done > 1:
                 oldest = df.index[0].strftime("%Y-%m-%d")
                 logger.debug(f"{symbol}: {chunks_done} chunks, oldest bar = {oldest}, total bars = {len(df)}")
 
-            # Normalize
             df.columns = [c.lower() for c in df.columns]
             needed = [c for c in ["open", "high", "low", "close", "volume"] if c in df.columns]
             return df[needed]
@@ -280,14 +368,9 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
         except Exception as e:
             err = str(e).lower()
             _diag(f"{symbol}: connection exception {type(e).__name__}: {e} (attempt {attempt+1}/{retries})")
-            if ws:
-                try:
-                    ws.close()
-                except Exception:
-                    pass
+            _conn.close()
             if attempt < retries - 1:
-                sleep_time = 5.0 if ("timeout" in err or "connection" in err) else 3.0
-                time.sleep(sleep_time)
+                time.sleep(5.0 if ("timeout" in err or "connection" in err) else 3.0)
             else:
                 return None
 
@@ -383,7 +466,7 @@ def build_cache():
             log("   Upar '🔍 DIAG' lines mein asli error dekho. Cache update NAHI kiya (purana cache safe).")
             sys.exit(1)
 
-        time.sleep(RATE_LIMIT_SLEEP)
+        time.sleep(RATE_LIMIT_SLEEP + random.uniform(0, JITTER_MAX))
 
     log(f"\nFetch complete: {ok_count}/{total} symbols | Failed: {len(failed)}")
     if failed[:20]:
