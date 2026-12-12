@@ -65,7 +65,7 @@ BARS_PER_CALL       = 5000        # tvDatafeed max bars per call
 WS_TIMEOUT          = 30          # WebSocket timeout seconds
 RATE_LIMIT_SLEEP    = 0.3         # seconds between symbols
 MAX_CHUNKS          = 5           # max request_more_data calls per symbol (safety)
-FAIL_FAST_AFTER     = 30          # itne symbols ke baad bhi OK == 0 ho to run turant fail (6 ghante barbaad nahi)
+FAIL_FAST_AFTER     = 10          # itne symbols ke baad bhi OK == 0 ho to run turant fail (6 ghante barbaad nahi)
 DIAG_MAX_LINES      = 8           # shuru ke itne diagnostic lines Actions log mein dikhao
 
 
@@ -261,7 +261,7 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
             df = _parse_df(all_raw, symbol)
             if df is None or df.empty:
                 _diag(f"{symbol}: koi data parse nahi hua (attempt {attempt+1}/{retries}) "
-                      f"| TradingView ka pehla jawab: {all_raw[:300]!r}")
+                      f"| TradingView ka pehla jawab: {all_raw[:800]!r}")
                 if attempt < retries - 1:
                     time.sleep(3.0)
                     continue
