@@ -301,7 +301,13 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
                         ws.send(_prepend(frame))
                         continue
 
-                    # Server error (ban etc.)
+                    # Quote-session ka error (jaise quote_add_symbols invalid_parameters): chart data par
+                    # iska asar nahi padta (original script bhi ise ignore karti thi) — bas aage badho
+                    if "critical_error" in frame and session in frame:
+                        _diag(f"{symbol}: quote session error (ignore): {frame[:160]}")
+                        continue
+
+                    # Asli server error (ban etc.)
                     if "protocol_error" in frame or "critical_error" in frame:
                         _diag(f"{symbol}: TradingView error: {frame[:200]}")
                         if "banned" in frame.lower():
