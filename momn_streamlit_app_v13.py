@@ -169,9 +169,9 @@ def _set_schedule_paused(workflow_file: str, pause: bool) -> tuple[bool, str]:
                               json={"name": var, "value": val}, timeout=15)
         if r.status_code in (200, 201, 204):
             if pause:
-                return True, (f"⏸ `{workflow_file}` ka AAJ ({val}) ka cron run skip hoga, manual Trigger chalega. "
+                return True, (f"⏸ `{workflow_file}` ka AAJ ({val}) ka auto-run skip hoga, manual Trigger chalega. "
                               f"Kal se auto-resume.")
-            return True, f"▶️ `{workflow_file}` ka schedule RESUMED — aaj ka cron run bhi chalega."
+            return True, f"▶️ `{workflow_file}` ka schedule RESUMED — aaj ka auto-run bhi chalega."
         elif r.status_code == 401:
             return False, "❌ GitHub PAT invalid ya expired. Secrets check karo."
         elif r.status_code == 403:
@@ -1777,7 +1777,7 @@ with st.sidebar:
         st.markdown("---")
         st.markdown("**⏯ Auto-run Schedule Pause / Resume**")
         st.caption(
-            "Pause = sirf AAJ (IST) ka cron auto-run skip hoga. Manual 🔄 Trigger chalta rahega. "
+            "Pause = sirf AAJ (IST) ka auto-run (cron-job.org) skip hoga. Manual 🔄 Trigger chalta rahega. "
             "Kal se schedule apne aap resume ho jayega."
         )
 
