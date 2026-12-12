@@ -1,19 +1,31 @@
 name: Daily Cache Builder — Upstox
 
 on:
-  schedule:
-    # Roz 10:32 UTC = 4:02 PM IST, Monday-Friday (odd time to beat delay)
-    # Market 3:30 PM IST close — cache 2 ghante baad build hota hai
-    # Upstox to_date = tomorrow — today's candle guaranteed
-    - cron: '32 10 * * 1-5'
+  # ── GitHub schedule BAND hai (delay/drop ki wajah se). Auto-run cron-job.org se
+  #    workflow_dispatch (trigger_source=external) ke through hota hai.
+  #    GitHub schedule wapas chalu karna ho to neeche ki lines uncomment karo
+  #    (external trigger ke saath mat chalana — double run hoga).
+  # schedule:
+  # Roz 10:32 UTC = 4:02 PM IST, Monday-Friday (odd time to beat delay)
+  # Market 3:30 PM IST close — cache 2 ghante baad build hota hai
+  # Upstox to_date = tomorrow — today's candle guaranteed
+  #   - cron: '32 10 * * 1-5'
+
   workflow_dispatch:
+    inputs:
+      trigger_source:
+        description: "manual (default, Pause ignore karta hai) | external (cron-job.org, Pause respect karta hai)"
+        type: string
+        default: "manual"
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  # ── Gate: Streamlit UI se aaj ki date (IST) PAUSE variable mein set ho to SIRF scheduled run skip.
-  #    Manual (workflow_dispatch) run hamesha chalta hai. Agle din date badal jati hai → auto-resume.
+  # ── Gate: Streamlit UI se aaj ki date (IST) PAUSE variable mein set ho to AUTO run skip.
+  #    Auto run = external (cron-job.org, trigger_source=external) ya GitHub schedule.
+  #    Manual run (Streamlit Trigger / Actions tab, trigger_source=manual) hamesha chalta hai.
+  #    Agle din date badal jati hai → auto-resume.
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -23,14 +35,20 @@ jobs:
       - id: chk
         env:
           EVENT: ${{ github.event_name }}
+          SOURCE: ${{ github.event.inputs.trigger_source }}
           PAUSE_DATE: ${{ vars.PAUSE_UPSTOX }}
         run: |
           TODAY=$(TZ=Asia/Kolkata date +%F)
-          if [ "$EVENT" = "schedule" ] && [ "$PAUSE_DATE" = "$TODAY" ]; then
+          AUTO=false
+          if [ "$EVENT" = "schedule" ] || { [ "$EVENT" = "workflow_dispatch" ] && [ "$SOURCE" = "external" ]; }; then
+            AUTO=true
+          fi
+          if [ "$AUTO" = "true" ] && [ "$PAUSE_DATE" = "$TODAY" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Schedule paused for $TODAY (IST) - skipping this scheduled run"
+            echo "Auto run paused for $TODAY (IST) - skipping"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Running (event=$EVENT, source=$SOURCE)"
           fi
 
   build-cache-upstox:
