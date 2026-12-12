@@ -307,6 +307,11 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
                         _diag(f"{symbol}: quote session error (ignore): {frame[:160]}")
                         continue
 
+                    # Mari hui session par cleanup ka jawab (unknown_session_id) — harmless, ignore
+                    if "protocol_error" in frame and "unknown_session_id" in frame:
+                        _diag(f"{symbol}: cleanup error (ignore): {frame[:160]}")
+                        continue
+
                     # Asli server error (ban etc.)
                     if "protocol_error" in frame or "critical_error" in frame:
                         _diag(f"{symbol}: TradingView error: {frame[:200]}")
@@ -349,8 +354,9 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
             # Sessions saaf karo taaki connection agle symbol ke liye reuse ho sake
             if _conn.ws is not None:
                 try:
+                    # quote_delete_session NAHI bhejte: quote session (quote_add_symbols invalid_parameters)
+                    # server par pehle hi khatam ho chuka hota hai → delete par unknown_session_id error aata tha
                     ws.send(_msg("chart_delete_session", [chart_session]))
-                    ws.send(_msg("quote_delete_session", [session]))
                 except Exception:
                     _conn.close()
 
