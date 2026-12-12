@@ -65,6 +65,8 @@ BARS_PER_CALL       = 5000        # tvDatafeed max bars per call
 WS_TIMEOUT          = 30          # WebSocket timeout seconds
 RATE_LIMIT_SLEEP    = 0.3         # seconds between symbols
 MAX_CHUNKS          = 5           # max request_more_data calls per symbol (safety)
+FAIL_FAST_AFTER     = 30          # itne symbols ke baad bhi OK == 0 ho to run turant fail (6 ghante barbaad nahi)
+DIAG_MAX_LINES      = 8           # shuru ke itne diagnostic lines Actions log mein dikhao
 
 
 # ══════════════════════════════════════════════════════════════
@@ -72,6 +74,17 @@ MAX_CHUNKS          = 5           # max request_more_data calls per symbol (safe
 # ══════════════════════════════════════════════════════════════
 def log(msg: str):
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
+
+
+_diag_left = DIAG_MAX_LINES
+
+
+def _diag(msg: str):
+    """Shuru ke kuch asli errors Actions log mein dikhao (pehle sirf logger.debug mein jaate the)."""
+    global _diag_left
+    if _diag_left > 0:
+        _diag_left -= 1
+        log(f"  🔍 DIAG: {msg}")
 
 
 # ══════════════════════════════════════════════════════════════
@@ -217,6 +230,8 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
                     result = ws.recv()
                 except Exception as e:
                     logger.debug(f"recv error: {e}")
+                    _diag(f"{symbol}: recv error {type(e).__name__}: {e} "
+                          f"| chunks_done={chunks_done} | bytes_received={len(all_raw)}")
                     break
 
                 all_raw += result + "\n"
@@ -245,6 +260,8 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
 
             df = _parse_df(all_raw, symbol)
             if df is None or df.empty:
+                _diag(f"{symbol}: koi data parse nahi hua (attempt {attempt+1}/{retries}) "
+                      f"| TradingView ka pehla jawab: {all_raw[:300]!r}")
                 if attempt < retries - 1:
                     time.sleep(3.0)
                     continue
@@ -262,6 +279,7 @@ def fetch_full_history(token: str, symbol: str, retries: int = 2) -> pd.DataFram
 
         except Exception as e:
             err = str(e).lower()
+            _diag(f"{symbol}: connection exception {type(e).__name__}: {e} (attempt {attempt+1}/{retries})")
             if ws:
                 try:
                     ws.close()
@@ -357,6 +375,13 @@ def build_cache():
                 f"OK: {ok_count} | Failed: {len(failed)} | "
                 f"ETA: {remaining/60:.1f}min"
             )
+
+        # ── Fail-fast: shuru ke FAIL_FAST_AFTER symbols mein ek bhi OK nahi → TradingView block/down ──
+        if (i + 1) == FAIL_FAST_AFTER and ok_count == 0:
+            log(f"❌ FAIL-FAST: pehle {FAIL_FAST_AFTER} symbols mein ek bhi data nahi aaya.")
+            log("   TradingView data WebSocket respond nahi kar raha (IP/account block ya rate-limit ho sakta hai).")
+            log("   Upar '🔍 DIAG' lines mein asli error dekho. Cache update NAHI kiya (purana cache safe).")
+            sys.exit(1)
 
         time.sleep(RATE_LIMIT_SLEEP)
 
