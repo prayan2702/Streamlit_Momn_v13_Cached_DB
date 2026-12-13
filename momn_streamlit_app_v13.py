@@ -368,9 +368,15 @@ def _fetch_yfinance_inline(symbols_ns, start_date, end_date,
                               progress=False, auto_adjust=True, threads=True,
                               multi_level_index=False)
             if not raw.empty:
-                close_chunks.append(raw["Close"])
-                high_chunks.append(raw["High"])
-                vol_val = raw["Close"].multiply(raw.get("Volume", 1))
+                c_val, h_val = raw["Close"], raw["High"]
+                vol_val = c_val.multiply(raw.get("Volume", 1))
+                # Sirf 1 symbol ho to yfinance Series deta hai — column naam symbol rakho
+                if isinstance(c_val, pd.Series):
+                    c_val   = c_val.to_frame(chunk[0])
+                    h_val   = h_val.to_frame(chunk[0])
+                    vol_val = vol_val.to_frame(chunk[0])
+                close_chunks.append(c_val)
+                high_chunks.append(h_val)
                 vol_chunks.append(vol_val)
         except Exception as e:
             failed.extend(chunk)
@@ -1209,6 +1215,83 @@ def add_extra_symbols(syms: list) -> list:
         if s not in result:
             result.append(s)
     return result
+
+# ── Portfolio stocks hamesha screener mein (BE-series fix) ────
+def portfolio_symbols_ns() -> list:
+    """Loaded portfolio ke symbols .NS format mein."""
+    out = []
+    for s in (st.session_state.get("reb_portfolio") or []):
+        t = str(s).strip().upper().replace(".NS", "")
+        if t:
+            out.append(t + ".NS")
+    return list(dict.fromkeys(out))
+
+def merge_portfolio_into_symbols():
+    """Universe list mein jo portfolio stocks nahi hain unhe add karo."""
+    syms = st.session_state.get("symbols")
+    if not syms:
+        return  # universe abhi load nahi hua — run ke time add honge
+    have  = {s.upper() for s in syms}
+    extra = [s for s in portfolio_symbols_ns() if s not in have]
+    if extra:
+        st.session_state.symbols = list(syms) + extra
+        st.session_state["_pf_extra_syms"] = [s.replace(".NS", "") for s in extra]
+
+def build_dfStats_with_portfolio(close, high, volume, dates, ranking_method):
+    """
+    build_dfStats se pehle: jo portfolio stocks price data mein nahi hain
+    (BE series — cache se eliminate) unhe yfinance se fetch karke merge karo,
+    taaki z-score aur rank sabke saath ek hi baar mein compute ho.
+    """
+    have = {
+        str(c).upper().replace(".NS", ""): c for c in close.columns
+        if close[c].loc[dates['date12M']:].notna().any()
+    }
+    need = [s for s in portfolio_symbols_ns() if s.replace(".NS", "") not in have]
+    fetched, failed = [], []
+
+    if need:
+        prog, stat = st.progress(0), st.empty()
+        stat.markdown(f"⏳ **{len(need)} portfolio stock(s) yfinance se fetch ho rahe hain...**")
+        try:
+            n_close, n_high, n_vol, _ = _fetch_yfinance_inline(
+                need, dates['startDate'], dates['endDate'], prog, stat, chunk_size=15
+            )
+        except Exception as e:
+            st.warning(f"⚠️ Portfolio stocks fetch failed: {e}")
+            n_close = None
+
+        if n_close is not None and not n_close.empty:
+            for df in (n_close, n_high, n_vol):
+                df.index = pd.to_datetime(df.index)
+                if df.index.tz is not None:
+                    df.index = df.index.tz_localize(None)
+
+            new_c = n_close.reindex(close.index).ffill()
+            ok    = [c for c in new_c.columns if new_c[c].loc[dates['date12M']:].notna().any()]
+            if ok:
+                new_c = new_c[ok]
+                new_h = n_high[ok].reindex(high.index)
+                new_v = n_vol[ok].reindex(volume.index).ffill()
+                # ATH: cache window se purana high pehli row mein rakho
+                new_h.iloc[0] = n_high[ok].loc[:close.index[0]].max()
+
+                # Cache ke khali (all-NaN) columns hata kar naye jodo
+                okt = {c.replace(".NS", "") for c in ok}
+                def _drop(df):
+                    return df.drop(columns=[c for c in df.columns
+                                            if str(c).upper().replace(".NS", "") in okt])
+                close  = pd.concat([_drop(close),  new_c], axis=1)
+                high   = pd.concat([_drop(high),   new_h], axis=1)
+                volume = pd.concat([_drop(volume), new_v], axis=1)
+                fetched = [c.replace(".NS", "") for c in ok]
+
+        failed = [s.replace(".NS", "") for s in need if s.replace(".NS", "") not in fetched]
+        prog.empty(); stat.empty()
+
+    st.session_state["_pf_fetched"] = fetched
+    st.session_state["_pf_failed"]  = failed
+    return build_dfStats(close, high, volume, dates, ranking_method)
 
 def build_dates(end_date: datetime.date) -> dict:
     from dateutil.relativedelta import relativedelta
@@ -3042,6 +3125,48 @@ with _tab_screener:
             </div>
             """, unsafe_allow_html=True)
 
+        # ── Portfolio load (screener run se pehle) ────────────────
+        st.markdown("**💼 Current Portfolio** — ye stocks screener mein hamesha include honge")
+        port_source = st.radio("Portfolio data source",
+                               ["📊 Google Sheet (auto)", "📂 CSV manually upload"],
+                               horizontal=True)
+
+        if "📊" in port_source:
+            if st.button("🔄 Fetch from Google Sheet", type="primary"):
+                with st.spinner("Fetching portfolio..."):
+                    try:
+                        pdf = pd.read_csv(PORTFOLIO_CSV_URL)
+                        if 'Current Portfolio' in pdf.columns:
+                            st.session_state.reb_portfolio = [
+                                str(x).strip().upper() for x in pdf['Current Portfolio'].dropna()
+                                if str(x).strip() and str(x).strip().lower() not in ('nan','current portfolio','')
+                            ]
+                        else:
+                            st.error("Column 'Current Portfolio' not found in sheet.")
+                    except Exception as e:
+                        st.error(f"Sheet fetch failed: {e}")
+        else:
+            up_reb = st.file_uploader("📂 Upload Portfolio CSV", type=["csv"], key="reb_csv")
+            if up_reb:
+                try:
+                    df_reb = pd.read_csv(up_reb)
+                    df_reb.columns = [c.strip() for c in df_reb.columns]
+                    col_b = df_reb.columns[1] if len(df_reb.columns) > 1 else df_reb.columns[0]
+                    st.session_state.reb_portfolio = [
+                        str(x).strip().upper() for x in df_reb[col_b].dropna()
+                        if str(x).strip() and len(str(x).strip()) > 1
+                    ]
+                except Exception as e:
+                    st.error(f"CSV parse error: {e}")
+
+        merge_portfolio_into_symbols()
+        if st.session_state.reb_portfolio:
+            st.success(f"✅ Portfolio loaded: **{len(st.session_state.reb_portfolio)}** stocks")
+            _extra = st.session_state.get("_pf_extra_syms", [])
+            if _extra and st.session_state.symbols:
+                st.info(f"➕ Universe mein nahi the, add kiye gaye: **{', '.join(_extra)}**")
+        st.divider()
+
         # ── AllNSE: Load Symbol List ───────────────────────────────
         if chosen_u == "AllNSE":
 
@@ -3248,6 +3373,7 @@ with _tab_screener:
                         syms_ns = load_symbols_from_github(chosen_u)
                         syms_ns = add_extra_symbols(syms_ns)
                         st.session_state.symbols = syms_ns
+                        merge_portfolio_into_symbols()
                         st.session_state.universe_label = f"{chosen_u} ({len(syms_ns)} stocks)"
                         st.success(f"✅ {chosen_u}: **{len(syms_ns)}** symbols loaded (incl. GOLDBEES & SILVERBEES)")
                     except Exception as e:
@@ -3304,6 +3430,17 @@ with _tab_screener:
                 "**YFinance** inline fallback use hoga. "
                 "Upstox/Angel One ke liye `pyotp` + `smartapi-python` `requirements.txt` mein add karo."
             )
+
+        _pf_ok  = st.session_state.get("_pf_fetched", [])
+        _pf_bad = st.session_state.get("_pf_failed", [])
+        if st.session_state.screener_done:
+            if _pf_ok:
+                st.session_state.failed_blank = [
+                    s for s in (st.session_state.failed_blank or []) if s not in _pf_ok
+                ]
+                st.success(f"➕ Portfolio stocks yfinance se add hue: **{', '.join(_pf_ok)}**")
+            if _pf_bad:
+                st.warning(f"⚠️ Portfolio stocks ka data nahi mila: **{', '.join(_pf_bad)}**")
 
         # ── Filter settings ───────────────────────────────────────
         # Lock filter panel during download so accidental slider touch
@@ -3549,9 +3686,11 @@ with _tab_screener:
                         # ── Issue 4: Missing stocks detection + YFinance top-up ──
                         _universe_syms = st.session_state.symbols or []
                         _cache_syms    = set(close.columns.str.replace('.NS', '', regex=False).str.upper())
+                        _pf_syms = set(portfolio_symbols_ns())  # ye auto-add honge
                         _missing = [
                             s for s in _universe_syms
                             if s.replace('.NS', '').upper() not in _cache_syms
+                            and s.upper() not in _pf_syms
                         ]
                         if _missing:
                             # ── BUG FIX: Don't show a button inside the download
@@ -3602,6 +3741,7 @@ with _tab_screener:
                             except Exception as e:
                                 st.error(f"Symbol list load failed: {e}"); st.stop()
 
+                    merge_portfolio_into_symbols()
                     symbols = st.session_state.symbols
                     CHUNK   = 50 if _api_source == "Upstox" else (15 if _U == "AllNSE" else 50)
                     st.markdown(f"""
@@ -3669,7 +3809,7 @@ with _tab_screener:
                 status_tx.markdown("⏳ **Calculating momentum metrics...**")
                 prog_bar.progress(0.92)
                 try:
-                    dfStats   = build_dfStats(close, high, volume, dates, st.session_state.ranking_method)
+                    dfStats   = build_dfStats_with_portfolio(close, high, volume, dates, st.session_state.ranking_method)
                     dfFiltered = apply_filters(dfStats.copy(), _filter_params)
                     st.session_state.dfStats    = dfStats
                     st.session_state.dfFiltered = dfFiltered
@@ -3777,7 +3917,7 @@ with _tab_screener:
                     _stat_pm.markdown("⏳ **Calculating momentum metrics...**")
                     _prog_pm.progress(0.92)
                     try:
-                        _dfS  = build_dfStats(_p_close, _p_high, _p_volume, _p_dates,
+                        _dfS  = build_dfStats_with_portfolio(_p_close, _p_high, _p_volume, _p_dates,
                                               st.session_state.ranking_method)
                         _dfF  = apply_filters(_dfS.copy(), _p_fp)
                         st.session_state.dfStats         = _dfS
@@ -3802,7 +3942,7 @@ with _tab_screener:
                     _stat_pm.markdown("⏳ **Calculating momentum metrics...**")
                     _prog_pm.progress(0.92)
                     try:
-                        _dfS  = build_dfStats(_p_close, _p_high, _p_volume, _p_dates,
+                        _dfS  = build_dfStats_with_portfolio(_p_close, _p_high, _p_volume, _p_dates,
                                               st.session_state.ranking_method)
                         _dfF  = apply_filters(_dfS.copy(), _p_fp)
                         st.session_state.dfStats         = _dfS
@@ -4000,7 +4140,7 @@ with _tab_screener:
                 _tp_prog.progress(0.92)
                 _tp_stat.text("Calculating momentum metrics...")
                 try:
-                    _dfS = build_dfStats(_tp_close, _tp_high, _tp_volume, _tp_dates,
+                    _dfS = build_dfStats_with_portfolio(_tp_close, _tp_high, _tp_volume, _tp_dates,
                                          st.session_state.ranking_method)
                     _dfF = apply_filters(_dfS.copy(), _tp_fp)
                     st.session_state.dfStats       = _dfS
@@ -4017,7 +4157,7 @@ with _tab_screener:
             if _skip_tp:
                 _tp_stat.text("Calculating with cached data...")
                 try:
-                    _dfS = build_dfStats(_tp_close, _tp_high, _tp_volume, _tp_dates,
+                    _dfS = build_dfStats_with_portfolio(_tp_close, _tp_high, _tp_volume, _tp_dates,
                                          st.session_state.ranking_method)
                     _dfF = apply_filters(_dfS.copy(), _tp_fp)
                     st.session_state.dfStats       = _dfS
@@ -4709,42 +4849,12 @@ with _tab_screener:
             if st.button("← Step 2 par jao"): st.session_state.current_step = 2; st.rerun()
             st.stop()
 
-        # ── Portfolio source ──────────────────────────────────────
-        port_source = st.radio("Portfolio data source",
-                               ["📊 Google Sheet (auto)", "📂 CSV manually upload"],
-                               horizontal=True)
-
-        if "📊" in port_source:
-            col_load, _ = st.columns([1, 2])
-            with col_load:
-                if st.button("🔄 Fetch from Google Sheet", type="primary"):
-                    with st.spinner("Fetching portfolio..."):
-                        try:
-                            pdf = pd.read_csv(PORTFOLIO_CSV_URL)
-                            if 'Current Portfolio' in pdf.columns:
-                                st.session_state.reb_portfolio = [
-                                    str(x).strip().upper() for x in pdf['Current Portfolio'].dropna()
-                                    if str(x).strip() and str(x).strip().lower() not in ('nan','current portfolio','')
-                                ]
-                                st.success(f"✅ Portfolio loaded: **{len(st.session_state.reb_portfolio)}** stocks")
-                            else:
-                                st.error("Column 'Current Portfolio' not found in sheet.")
-                        except Exception as e:
-                            st.error(f"Sheet fetch failed: {e}")
+        # ── Portfolio (Step 1 se loaded) ──────────────────────────
+        if st.session_state.reb_portfolio:
+            st.success(f"✅ Portfolio: **{len(st.session_state.reb_portfolio)}** stocks")
         else:
-            up_reb = st.file_uploader("📂 Upload Portfolio CSV", type=["csv"], key="reb_csv")
-            if up_reb:
-                try:
-                    df_reb = pd.read_csv(up_reb)
-                    df_reb.columns = [c.strip() for c in df_reb.columns]
-                    col_b = df_reb.columns[1] if len(df_reb.columns) > 1 else df_reb.columns[0]
-                    st.session_state.reb_portfolio = [
-                        str(x).strip().upper() for x in df_reb[col_b].dropna()
-                        if str(x).strip() and len(str(x).strip()) > 1
-                    ]
-                    st.success(f"✅ Portfolio loaded: {len(st.session_state.reb_portfolio)} stocks")
-                except Exception as e:
-                    st.error(f"CSV parse error: {e}")
+            st.warning("⚠️ Portfolio load nahi hua — Step 1 mein fetch karo.")
+            if st.button("← Step 1 par jao"): st.session_state.current_step = 1; st.rerun()
 
         # ── Manual override ───────────────────────────────────────
         with st.expander("✏️ Manual Edit (comma-separated)", expanded=False):
