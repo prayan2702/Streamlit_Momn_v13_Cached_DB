@@ -922,16 +922,16 @@ section[data-testid="stSidebar"] .block-container {
 # ═══════════════════════════════════════════════════════════════
 UNIVERSES    = ['Nifty50','Nifty100','Nifty200','Nifty250','Nifty500','N750','AllNSE']
 API_OPTIONS  = [
-    "📦 Pre-cached YFinance",
     "📦 Pre-cached Upstox",
-    "📦 Pre-cached Angel One",
-    "📦 Pre-cached Fyers",
     "📦 Pre-cached TradingView",
-    "YFinance",
+    "📦 Pre-cached Angel One",
+    "📦 Pre-cached YFinance",
+    "📦 Pre-cached Fyers",
     "Upstox",
-    "Angel One",
-    "Fyers",
     "TradingView",
+    "Angel One",
+    "YFinance",
+    "Fyers",
 ]
 RANKING_MAP  = {
     "AvgZScore 12M/6M/3M":    "avgZScore12_6_3",
