@@ -83,7 +83,8 @@ DOC_LIMIT_PER_HOUR  = 2000
 SAFE_MIN_CALL_GAP   = 0.55     # >= 0.55s gap  => max 2 calls in any 1s window
 SAFE_PER_MIN        = 38       # docs: 40
 SAFE_PER_HOUR       = 1900     # docs: 2000
-RATE_PENALTY_BASE   = 65       # sec, pehla 403 (per-minute window clear)
+RATE_PENALTY_BASE   = 65       # sec, pehla 403 jab hamari apni volume zyada ho (per-minute window clear)
+RATE_PENALTY_EXTERNAL = 15     # sec, 403 jab hamari apni volume kam ho (external contention)
 RATE_PENALTY_MAX    = 900      # sec, escalation cap
 
 # ── Incremental mode ──
@@ -156,22 +157,26 @@ class RateLimiter:
         self.strikes = 0
 
     def penalize(self, reason: str = ""):
-        """403 / Access denied (rate exceeded) aaya — escalating backoff."""
+        """
+        403 / Access denied aaya — backoff.
+        Agar hamari apni last-60s volume kam hai (<20 calls) to error EXTERNAL contention ka hai
+        (shared gateway / koi aur app) — tab chhota backoff (15s base), warna docs-window wala 65s base.
+        """
+        now = time.monotonic()
+        own_last_min = sum(1 for t in self.calls if now - t < 60)
+        last_hr      = sum(1 for t in self.calls if now - t < 3600)
+        external     = own_last_min < 20
+
         self.strikes   += 1
         self.total_403 += 1
-        secs = min(RATE_PENALTY_BASE * (2 ** (self.strikes - 1)), RATE_PENALTY_MAX)
-        self.blocked_until = max(self.blocked_until, time.monotonic() + secs)
-        now = time.monotonic()
-        last_hr = sum(1 for t in self.calls if now - t < 3600)
-        log(f"  🚫 Rate limit (403) hit — backing off {secs}s (strike {self.strikes})")
-        log(f"     RAW ERROR: {str(reason)[:300]!r}")
-        if last_hr < 200:
-            log(f"     ⚠️  Sirf {last_hr} calls/hr is script ne ki — ye error hamari volume se NAHI hai. "
-                f"Same client code se koi aur app/script quota use kar raha hai, "
-                f"ya error rate-limit ka hai hi nahi (raw error upar dekho).")
-        if self.strikes >= 3 and last_hr < 200:
-            raise SystemExit("ABORT: repeated 403 with near-zero own usage — raw error check karo, "
-                             "baad mein dobara chalao.")
+        base = RATE_PENALTY_EXTERNAL if external else RATE_PENALTY_BASE
+        secs = min(base * (2 ** (self.strikes - 1)), RATE_PENALTY_MAX)
+        self.blocked_until = max(self.blocked_until, now + secs)
+        kind = "EXTERNAL (apni volume kam)" if external else "own-volume"
+        log(f"  🚫 403 [{kind}: {own_last_min}/min, {last_hr}/hr] — backing off {secs}s (strike {self.strikes})")
+        log(f"     RAW ERROR: {str(reason)[:200]!r}")
+        if self.strikes >= 6 and last_hr < 50:
+            raise SystemExit("ABORT: 6 consecutive 403 with near-zero own usage — baad mein dobara chalao.")
 
 
 LIMITER = RateLimiter(SAFE_MIN_CALL_GAP, SAFE_PER_MIN, SAFE_PER_HOUR)
