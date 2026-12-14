@@ -1,23 +1,23 @@
 {
-  "build_date": "2026-11-27",
-  "build_timestamp": "2026-11-27T20:35:17.600800",
-  "build_duration_min": 71.5,
+  "build_date": "2026-12-14",
+  "build_timestamp": "2026-12-14T11:58:32.669992",
+  "build_duration_min": 60.7,
   "source": "TradingView (tvDatafeed WebSocket + request_more_data)",
   "ath_start_date": "2000-01-01",
   "bars_per_chunk": 5000,
   "max_chunks_per_symbol": 5,
   "recent_months": 40,
-  "symbols_total": 2422,
-  "symbols_fetched": 2422,
+  "symbols_total": 2430,
+  "symbols_fetched": 2430,
   "symbols_failed": 0,
   "failed_list": [],
   "close_shape": [
-    827,
-    2422
+    826,
+    2430
   ],
-  "ath_count": 2422,
+  "ath_count": 2430,
   "recent_date_range": [
-    "2023-07-28",
-    "2026-11-27"
+    "2023-08-16",
+    "2026-12-14"
   ]
 }
