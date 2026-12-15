@@ -81,7 +81,7 @@ DOC_LIMIT_PER_SEC   = 2
 DOC_LIMIT_PER_MIN   = 40
 DOC_LIMIT_PER_HOUR  = 2000
 SAFE_MIN_CALL_GAP   = 0.55     # >= 0.55s gap  => max 2 calls in any 1s window
-SAFE_PER_MIN        = 38       # docs: 40
+SAFE_PER_MIN        = 32       # docs: 40 (practical: server ~35/min par 403 de raha tha)
 SAFE_PER_HOUR       = 1900     # docs: 2000
 RATE_PENALTY_BASE   = 65       # sec, pehla 403 jab hamari apni volume zyada ho (per-minute window clear)
 RATE_PENALTY_EXTERNAL = 15     # sec, 403 jab hamari apni volume kam ho (external contention)
