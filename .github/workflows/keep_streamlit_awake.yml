@@ -1,0 +1,39 @@
+name: Keep Streamlit Awake
+
+# Streamlit Community Cloud app 12 ghante bina visitor ke so jata hai.
+# Ye workflow asli browser (Playwright) se app kholta hai / soya ho to jagata hai.
+#
+# Trigger: SIRF cron-job.org → workflow_dispatch (har 6 ghante), body: {"ref":"main"} (koi inputs nahi).
+# GitHub ka apna schedule nahi hai (delay hota hai aur double visit ki zaroorat nahi).
+#
+# Setup: GitHub → Settings → Secrets and variables → Actions → *Variables* tab →
+#        New repository variable:  STREAMLIT_APP_URL = https://prayan44.streamlit.app
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  keep-awake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4.2.2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5.4.0
+        with:
+          python-version: '3.11'
+
+      - name: Install Playwright + Chromium
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
+      - name: Wake / visit Streamlit app
+        env:
+          STREAMLIT_APP_URL: ${{ vars.STREAMLIT_APP_URL }}
+        run: python keep_streamlit_awake.py
