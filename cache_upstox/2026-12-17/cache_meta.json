@@ -1,27 +1,25 @@
 {
-  "build_date": "2026-12-11",
-  "build_time_utc": "04:59:28",
-  "build_duration_min": 76.2,
-  "symbols_total": 2430,
-  "symbols_fetched": 2426,
-  "symbols_failed": 4,
+  "build_date": "2026-12-17",
+  "build_time_utc": "12:27:19",
+  "build_duration_min": 70.3,
+  "symbols_total": 2447,
+  "symbols_fetched": 2445,
+  "symbols_failed": 2,
   "not_in_master": 0,
   "failed_symbols": [
-    "INTEGRIS.NS",
-    "SKCIL.NS",
-    "TMCINDIA.NS",
-    "TRAVELPLUS.NS"
+    "FIBE.NS",
+    "LALBABA.NS"
   ],
   "data_start_full": "2000-01-01",
-  "data_start_recent": "2023-08-11",
-  "data_end": "2026-12-11",
-  "last_date_in_cache": "2026-12-11",
+  "data_start_recent": "2023-08-17",
+  "data_end": "2026-12-17",
+  "last_date_in_cache": "2026-12-17",
   "today_data_present": true,
-  "today_quotes_fetched": 2362,
+  "today_quotes_fetched": 2441,
   "recent_months": 40,
   "source": "Upstox V3 (historical candle + intraday for today)",
   "today_data_source": "Upstox Intraday API (/v3/historical-candle/intraday)",
-  "upstox_to_date": "2026-12-12",
+  "upstox_to_date": "2026-12-18",
   "symbol_source": "NSE EQUITY_L.csv (direct)",
   "extra_symbols": [
     "GOLDBEES.NS",
@@ -39,22 +37,22 @@
     ],
     [
       "2020-01-01",
-      "2026-12-12"
+      "2026-12-18"
     ]
   ],
-  "total_api_calls_historical": 7278,
-  "total_api_calls_intraday": 2362,
+  "total_api_calls_historical": 7335,
+  "total_api_calls_intraday": 2441,
   "close_shape": [
-    828,
-    2426
+    829,
+    2445
   ],
   "high_shape": [
-    828,
-    2426
+    829,
+    2445
   ],
   "volume_shape": [
-    828,
-    2426
+    829,
+    2445
   ],
-  "ath_count": 2426
+  "ath_count": 2445
 }
