@@ -1,6 +1,6 @@
 {
   "last_updated": "2026-12-18",
-  "last_updated_ts": "2026-12-18T18:15:55",
+  "last_updated_ts": "2026-12-18T19:22:56",
   "source": "yfinance_proxy",
   "fii_net_30d": -201.92,
   "fii_net_5d": 13677.82,
@@ -8,7 +8,7 @@
   "fii_sell_30d": 0,
   "dii_net_30d": 0,
   "dii_net_5d": 0,
-  "fii_ema5_gt_ema20": false,
+  "fii_ema5_gt_ema20": true,
   "signal": "NEUTRAL",
   "score": 0.0,
   "stale": false,
