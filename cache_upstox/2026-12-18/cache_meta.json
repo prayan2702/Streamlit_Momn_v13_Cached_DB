@@ -1,22 +1,25 @@
 {
-  "build_date": "2026-12-12",
-  "build_time_utc": "04:27:39",
-  "build_duration_min": 52.5,
-  "symbols_total": 2430,
-  "symbols_fetched": 2430,
-  "symbols_failed": 0,
+  "build_date": "2026-12-18",
+  "build_time_utc": "12:28:56",
+  "build_duration_min": 72.4,
+  "symbols_total": 2449,
+  "symbols_fetched": 2447,
+  "symbols_failed": 2,
   "not_in_master": 0,
-  "failed_symbols": [],
+  "failed_symbols": [
+    "ATOMBERG.NS",
+    "PRISMOYO.NS"
+  ],
   "data_start_full": "2000-01-01",
-  "data_start_recent": "2023-08-12",
-  "data_end": "2026-12-12",
-  "last_date_in_cache": "2026-12-11",
-  "today_data_present": false,
-  "today_quotes_fetched": 0,
+  "data_start_recent": "2023-08-18",
+  "data_end": "2026-12-18",
+  "last_date_in_cache": "2026-12-18",
+  "today_data_present": true,
+  "today_quotes_fetched": 2440,
   "recent_months": 40,
   "source": "Upstox V3 (historical candle + intraday for today)",
   "today_data_source": "Upstox Intraday API (/v3/historical-candle/intraday)",
-  "upstox_to_date": "2026-12-13",
+  "upstox_to_date": "2026-12-19",
   "symbol_source": "NSE EQUITY_L.csv (direct)",
   "extra_symbols": [
     "GOLDBEES.NS",
@@ -34,22 +37,22 @@
     ],
     [
       "2020-01-01",
-      "2026-12-13"
+      "2026-12-19"
     ]
   ],
-  "total_api_calls_historical": 7290,
-  "total_api_calls_intraday": 0,
+  "total_api_calls_historical": 7341,
+  "total_api_calls_intraday": 2440,
   "close_shape": [
-    827,
-    2430
+    829,
+    2447
   ],
   "high_shape": [
-    827,
-    2430
+    829,
+    2447
   ],
   "volume_shape": [
-    827,
-    2430
+    829,
+    2447
   ],
-  "ath_count": 2430
+  "ath_count": 2447
 }
