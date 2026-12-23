@@ -1,26 +1,26 @@
 {
-  "build_date": "2026-12-16",
-  "build_time_utc": "15:20:32",
-  "build_duration_min": 77.5,
-  "symbols_total": 2446,
-  "symbols_fetched": 2446,
-  "symbols_fresh": 2446,
+  "build_date": "2026-12-23",
+  "build_time_utc": "15:25:34",
+  "build_duration_min": 82.3,
+  "symbols_total": 2461,
+  "symbols_fetched": 2461,
+  "symbols_fresh": 2461,
   "symbols_unchanged": 0,
   "symbols_stale_retained": 0,
-  "symbols_in_cache": 2446,
+  "symbols_in_cache": 2461,
   "build_mode": "incremental",
-  "incremental_ok": 2443,
-  "full_ok": 3,
-  "adjusted_refetch": 1,
+  "incremental_ok": 2457,
+  "full_ok": 4,
+  "adjusted_refetch": 0,
   "time_skipped": 0,
   "partial_build": false,
   "symbols_failed": 0,
   "not_in_master": 0,
   "failed_symbols": [],
   "data_start_full": "2000-01-01",
-  "data_start_recent": "2023-08-16",
-  "data_end": "2026-12-16",
-  "last_date_in_cache": "2026-12-16",
+  "data_start_recent": "2023-08-23",
+  "data_end": "2026-12-23",
+  "last_date_in_cache": "2026-12-23",
   "today_data_present": true,
   "recent_months": 40,
   "source": "Angel One SmartAPI V2 (ONE_DAY candles)",
@@ -50,24 +50,24 @@
     ],
     [
       "2021-11-26",
-      "2026-12-17"
+      "2026-12-24"
     ]
   ],
-  "last_chunk_todate": "2026-12-17 15:30",
-  "total_api_calls": 2450,
-  "rate_limit_403": 0,
+  "last_chunk_todate": "2026-12-24 15:30",
+  "total_api_calls": 2473,
+  "rate_limit_403": 6,
   "rate_limit": "docs getCandleData 2/s 40/min 2000/hr; enforced gap 0.55s, 32/min, 1900/hr",
   "close_shape": [
     828,
-    2446
+    2461
   ],
   "high_shape": [
     828,
-    2446
+    2461
   ],
   "volume_shape": [
     828,
-    2446
+    2461
   ],
-  "ath_count": 2446
+  "ath_count": 2461
 }
