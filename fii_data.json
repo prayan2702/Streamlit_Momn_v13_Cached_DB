@@ -1,6 +1,6 @@
 {
   "last_updated": "2026-12-24",
-  "last_updated_ts": "2026-12-24T19:37:49",
+  "last_updated_ts": "2026-12-24T20:23:32",
   "source": "yfinance_proxy",
   "fii_net_30d": 2449.17,
   "fii_net_5d": -5010.53,
@@ -8,11 +8,11 @@
   "fii_sell_30d": 0,
   "dii_net_30d": 0,
   "dii_net_5d": 0,
-  "fii_ema5_gt_ema20": false,
+  "fii_ema5_gt_ema20": true,
   "signal": "MILD_BULL",
   "score": 0.5,
   "stale": false,
-  "consecutive_bull_days": 8,
+  "consecutive_bull_days": 9,
   "fetch_failed": false,
   "proxy_note": "Estimated from INDA vs ^NSEI 30D divergence (+0.70%). Not actual FII crore data from NSE/NSDL."
 }
