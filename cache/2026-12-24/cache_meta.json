@@ -1,19 +1,19 @@
 {
-  "build_date": "2026-12-17",
-  "build_time_utc": "11:23:13",
-  "build_duration_min": 2.1,
-  "symbols_total": 2447,
-  "symbols_fetched": 2447,
+  "build_date": "2026-12-24",
+  "build_time_utc": "11:24:25",
+  "build_duration_min": 3.1,
+  "symbols_total": 2461,
+  "symbols_fetched": 2461,
   "symbols_failed": 0,
   "failed_symbols": [],
   "data_start_full": "2000-01-01",
-  "data_start_recent": "2023-08-17",
-  "data_end": "2026-12-17",
-  "last_date_in_cache": "2026-12-17",
+  "data_start_recent": "2023-08-24",
+  "data_end": "2026-12-24",
+  "last_date_in_cache": "2026-12-24",
   "today_data_present": true,
   "recent_months": 40,
   "source": "YFinance",
-  "yfinance_end_exclusive": "2026-12-18",
+  "yfinance_end_exclusive": "2026-12-25",
   "symbol_source": "NSE EQUITY_L.csv (direct)",
   "extra_symbols": [
     "GOLDBEES.NS",
@@ -21,15 +21,15 @@
   ],
   "close_shape": [
     823,
-    2447
+    2461
   ],
   "high_shape": [
     823,
-    2447
+    2461
   ],
   "volume_shape": [
     823,
-    2447
+    2461
   ],
-  "ath_count": 2447
+  "ath_count": 2461
 }
