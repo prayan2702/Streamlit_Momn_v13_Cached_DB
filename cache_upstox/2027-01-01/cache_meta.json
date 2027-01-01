@@ -1,22 +1,25 @@
 {
-  "build_date": "2026-12-25",
-  "build_time_utc": "12:16:01",
-  "build_duration_min": 59.5,
-  "symbols_total": 2461,
-  "symbols_fetched": 2461,
-  "symbols_failed": 0,
+  "build_date": "2027-01-01",
+  "build_time_utc": "12:11:21",
+  "build_duration_min": 54.7,
+  "symbols_total": 2475,
+  "symbols_fetched": 2473,
+  "symbols_failed": 2,
   "not_in_master": 0,
-  "failed_symbols": [],
+  "failed_symbols": [
+    "CHOLAFIN.NS",
+    "TITANSEC.NS"
+  ],
   "data_start_full": "2000-01-01",
-  "data_start_recent": "2023-08-25",
-  "data_end": "2026-12-25",
-  "last_date_in_cache": "2026-12-24",
-  "today_data_present": false,
-  "today_quotes_fetched": 0,
+  "data_start_recent": "2023-09-01",
+  "data_end": "2027-01-01",
+  "last_date_in_cache": "2027-01-01",
+  "today_data_present": true,
+  "today_quotes_fetched": 2462,
   "recent_months": 40,
   "source": "Upstox V3 (historical candle + intraday for today)",
   "today_data_source": "Upstox Intraday API (/v3/historical-candle/intraday)",
-  "upstox_to_date": "2026-12-26",
+  "upstox_to_date": "2027-01-02",
   "symbol_source": "NSE EQUITY_L.csv (direct)",
   "extra_symbols": [
     "GOLDBEES.NS",
@@ -34,22 +37,22 @@
     ],
     [
       "2020-01-01",
-      "2026-12-26"
+      "2027-01-02"
     ]
   ],
-  "total_api_calls_historical": 7383,
-  "total_api_calls_intraday": 0,
+  "total_api_calls_historical": 7419,
+  "total_api_calls_intraday": 2462,
   "close_shape": [
     828,
-    2461
+    2473
   ],
   "high_shape": [
     828,
-    2461
+    2473
   ],
   "volume_shape": [
     828,
-    2461
+    2473
   ],
-  "ath_count": 2461
+  "ath_count": 2473
 }
