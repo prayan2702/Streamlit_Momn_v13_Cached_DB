@@ -1,17 +1,17 @@
 {
   "last_updated": "2027-01-01",
-  "last_updated_ts": "2027-01-01T20:58:19",
+  "last_updated_ts": "2027-01-01T21:31:46",
   "source": "nsdl_latest",
-  "fii_net_30d": 8519.48,
+  "fii_net_30d": 16129.01,
   "fii_net_5d": 31574.04,
   "fii_buy_30d": 0,
   "fii_sell_30d": 0,
   "dii_net_30d": 0,
   "dii_net_5d": 151920.8,
-  "fii_ema5_gt_ema20": true,
+  "fii_ema5_gt_ema20": false,
   "signal": "BULL",
   "score": 1.0,
   "stale": false,
-  "consecutive_bull_days": 21,
+  "consecutive_bull_days": 22,
   "fetch_failed": false
 }
